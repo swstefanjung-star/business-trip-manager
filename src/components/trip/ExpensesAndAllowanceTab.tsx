@@ -250,14 +250,15 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
     })
     .filter((x) => x.count > 0);
 
-  // 출장자별(개인별) 최종 지급액 및 대표 배분 현황 산출
+  // 출장자별 지급액 및 대표 일괄배분 현황 산출
+  // (제수당은 본인분만 계산 · 동행자는 개인카드·현금 실비만 대표가 일괄 정산·수령 후 배분)
   const perMemberPayouts = bundle.members.map((m) => {
+    const isRep = repMember?.id === m.id;
     const pReal = personalExpenses.filter((e) => e.tripMemberId === m.id).reduce((s, e) => s + e.amountKrw, 0);
     const allow = bundle.allowances.filter((a) => a.tripMemberId === m.id).reduce((s, a) => s + a.totalKrw, 0);
     const dist = settlementMeta.distributions?.[m.id] || { distributed: false };
-    const calculatedTotal = pReal + allow;
+    const calculatedTotal = payoutMode === 'consolidated' && !isRep ? pReal : pReal + allow;
     const payoutAmount = dist.distributedAmountKrw !== undefined ? dist.distributedAmountKrw : calculatedTotal;
-    const isRep = repMember?.id === m.id;
     return {
       member: m,
       isRep,
@@ -273,7 +274,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
     .filter((e) => !e.tripMemberId || !bundle.members.some((m) => m.id === e.tripMemberId))
     .reduce((s, e) => s + e.amountKrw, 0);
 
-  // 대표 배분 현황 집계 (동행자 기준)
+  // 대표 배분 현황 집계 (동행자의 개인카드·현금 실비 기준)
   const companionPayouts = perMemberPayouts.filter((p) => !p.isRep);
   const companionTotalToDistribute = companionPayouts.reduce((s, p) => s + p.payoutAmountKrw, 0);
   const companionDistributedTotal = companionPayouts
@@ -552,11 +553,19 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
   };
 
   const handleRecalcAllowances = async () => {
-    const rebuilt = bundle.members.map((m) => {
-      const existing = bundle.allowances.find((a) => a.tripMemberId === m.id);
-      return buildAutoAllowanceForMember(bundle.trip, m, policies, existing);
-    });
+    // 제수당은 본인(대표 출장자) 1명분만 산정
+    const targetMember = repMember || defaultLeader;
+    if (!targetMember) return;
+    const existing = bundle.allowances.find((a) => a.tripMemberId === targetMember.id);
+    const rebuilt = [buildAutoAllowanceForMember(bundle.trip, targetMember, policies, existing)];
     await onChangeBundle({ ...bundle, allowances: rebuilt });
+  };
+
+  const handleDeleteAllowance = async (id: string) => {
+    await onChangeBundle({
+      ...bundle,
+      allowances: bundle.allowances.filter((a) => a.id !== id),
+    });
   };
 
   const handleUpdateAllowance = async (id: string, patch: Partial<TripAllowanceItem>) => {
@@ -640,10 +649,12 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
         </div>
         <div className="bg-white rounded-xl border border-indigo-200 p-3.5">
           <div className="text-[11px] text-indigo-700 font-semibold flex items-center gap-1">
-            <Coins className="w-3.5 h-3.5" /> 직급별 제수당
+            <Coins className="w-3.5 h-3.5" /> 본인 제수당
           </div>
           <div className="text-lg font-bold text-indigo-900 mt-1">{formatKrw(allowanceTotal)}</div>
-          <div className="text-[11px] text-slate-500 mt-0.5">{bundle.allowances.length}명 산정됨</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            {bundle.allowances.length === 1 ? '본인분 산정됨' : `${bundle.allowances.length}명 산정됨`}
+          </div>
         </div>
         <div className="bg-emerald-50 rounded-xl border border-emerald-200 p-3.5">
           <div className="text-[11px] text-emerald-800 font-bold">
@@ -653,10 +664,10 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
           <div className="text-[11px] text-emerald-700 mt-0.5">
             {payoutMode === 'consolidated'
               ? companionPendingCount > 0
-                ? `동행자 미배분 ${companionPendingCount}명 (${formatKrw(companionRemainingKrw)})`
-                : bundle.members.length > 1
-                  ? '동행자 배분 완료'
-                  : '대표 일괄 수령 모드'
+                ? `동행자 개인실비 미배분 ${companionPendingCount}명 (${formatKrw(companionRemainingKrw)})`
+                : companionTotalToDistribute > 0
+                  ? '동행자 개인실비 배분 완료'
+                  : '개인실비 일괄정산 + 본인 제수당'
               : bundle.trip.advancePaymentKrw > 0
                 ? `가지급금 ${formatKrw(bundle.trip.advancePaymentKrw)} 차감`
                 : '개인 환급 + 제수당 합계'}
@@ -1580,16 +1591,16 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
         </div>
       )}
 
-      {/* 4. 직급별 제수당 산정표 (QHSEI-030) */}
+      {/* 4. 본인 직급별 제수당 산정표 (QHSEI-030) */}
       {sub === 'allowances' && (
         <div className="space-y-4 no-print">
           <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                직급별 제수당 자동 산정 · {REGION_GRADE_LABELS[bundle.trip.regionGrade]}
+                본인 제수당 자동 산정 · {REGION_GRADE_LABELS[bundle.trip.regionGrade]}
               </h3>
               <p className="text-slate-500 mt-0.5">
-                QHSEI-030 기준표의 직급별 단가와 출장 기간을 기준으로 자동 산정됩니다. 해외 숙박·식비는 한도 내 실비 정산이며 제수당(일당)이 정액 지급됩니다.
+                QHSEI-030 기준표에 따라 <strong>본인(대표 출장자)분 제수당만</strong> 산정됩니다. 동행자 제수당은 각자 별도 정산하며, 동행자가 지출한 개인카드·현금 실비만 [일괄배분] 탭에서 정산·나눠줄 수 있습니다.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -1599,7 +1610,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                   onClick={() => void handleFetchAllowanceUsdRate()}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 font-semibold hover:bg-blue-100"
                 >
-                  USD 최신 환율 일괄 적용
+                  USD 최신 환율 적용
                 </button>
               )}
               <button
@@ -1607,7 +1618,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-700 text-white font-semibold hover:bg-indigo-800"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                회사 기준표로 재계산
+                본인 제수당 재계산
               </button>
             </div>
           </div>
@@ -1637,7 +1648,19 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                         </span>
                       )}
                     </div>
-                    <div className="text-base font-extrabold text-indigo-900">{formatKrw(a.totalKrw)}</div>
+                    <div className="flex items-center gap-2">
+                      <div className="text-base font-extrabold text-indigo-900">{formatKrw(a.totalKrw)}</div>
+                      {bundle.allowances.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteAllowance(a.id)}
+                          className="p-1 text-slate-400 hover:text-red-600 rounded"
+                          title="제수당 항목 삭제"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5">
                     <div>
@@ -1726,7 +1749,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
         </div>
       )}
 
-      {/* 4.5. 다수 출장자 일괄 정산 · 대표자 수령 후 배분 관리 */}
+      {/* 4.5. 개인카드·현금 실비 대표 일괄 정산 · 수령 후 배분 관리 */}
       {sub === 'consolidated' && (
         <div className="space-y-4 no-print text-xs">
           {/* 수령 방식 선택 카드 */}
@@ -1735,9 +1758,9 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-emerald-700" />
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">경비 정산 수령 및 출장자별 배분 방식</h3>
+                  <h3 className="text-sm font-bold text-slate-900">개인카드·현금 경비 일괄 정산 및 배분 방식</h3>
                   <p className="text-[11px] text-slate-500">
-                    여러 명이 함께 출장 가는 경우, 대표자가 회사에서 일괄 정산·수령한 뒤 출장자별로 나눠주는 정산 흐름을 관리합니다.
+                    제수당은 본인분만 계산하며, 동행자가 개인카드·현금으로 지출한 실비만 대표자가 일괄 정산·수령한 뒤 나눠주는 흐름을 관리합니다.
                   </p>
                 </div>
               </div>
@@ -1755,7 +1778,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
               >
                 <div className="font-bold text-slate-900">① 개별 정산 · 각자 수령</div>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  회사가 출장자 개인 계좌로 실비 및 제수당을 각각 직접 지급하는 일반 방식
+                  회사가 출장자 개인 계좌로 개인카드 실비와 제수당을 각각 직접 지급하는 방식
                 </p>
               </button>
               <button
@@ -1772,9 +1795,9 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                     : 'border-slate-200 bg-white hover:bg-slate-50'
                 }`}
               >
-                <div className="font-bold text-emerald-950">② 대표자 일괄 정산 · 수령 후 배분</div>
+                <div className="font-bold text-emerald-950">② 개인카드·현금 실비 대표 일괄 수령 후 배분</div>
                 <p className="text-[11px] text-slate-600 mt-0.5">
-                  대표 수령인(예: 부장)이 전체 경비를 일괄 청구·수령한 뒤 동행 출장자별 몫을 정산·송금
+                  제수당은 본인분만 산정하고, 동행자 개인카드·현금 실비만 대표자가 일괄 수령해 각자에게 송금
                 </p>
               </button>
             </div>
@@ -1782,7 +1805,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
             {payoutMode === 'consolidated' && (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">대표 수령인 (출장자 선택)</label>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">대표 수령인 (본인 선택)</label>
                   <select
                     value={repMember?.id || ''}
                     onChange={(e) => {
@@ -1828,7 +1851,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
             <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-bold text-emerald-950 text-sm">
-                  1단계 · 회사 → 대표 수령인({repDisplayName}) 일괄 수령 현황
+                  1단계 · 회사 → 대표 수령인({repDisplayName}) 일괄 수령 현황 (개인카드 실비 + 본인 제수당)
                 </div>
                 <label className="inline-flex items-center gap-1.5 font-bold text-emerald-900 cursor-pointer">
                   <input
@@ -1864,7 +1887,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                   </div>
                 </div>
                 <div className="bg-white rounded-lg border border-emerald-300 p-2.5">
-                  <div className="text-[11px] text-emerald-800 font-semibold">대표 일괄 수령 예정액 (①-②-③)</div>
+                  <div className="text-[11px] text-emerald-800 font-semibold">대표 수령 예정액 (개인실비+본인제수당)</div>
                   <div className="text-base font-extrabold text-emerald-900 mt-0.5">{formatKrw(netCompanyPayout)}</div>
                 </div>
                 <div className="bg-white rounded-lg border border-emerald-200 p-2.5">
@@ -1902,18 +1925,18 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
             </div>
           )}
 
-          {/* 2단계: 출장자별 배분 명세표 (대표자 → 각 동행자 나눠주기 체크리스트) */}
+          {/* 2단계: 출장자별 배분 명세표 (동행자 개인카드·현금 실비 나눠주기 체크리스트) */}
           <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
                   {payoutMode === 'consolidated'
-                    ? `2단계 · 대표 수령인(${repDisplayName}) → 출장자별 배분(나눠주기) 내역`
-                    : '출장자별 개인 지급 명세 (실비 환급 + 직급별 제수당)'}
+                    ? `2단계 · 대표(${repDisplayName}) → 동행자 개인카드·현금 실비 배분 내역`
+                    : '출장자별 개인 지급 명세 (개인 실비 + 본인 제수당)'}
                 </h3>
                 {payoutMode === 'consolidated' && (
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    동행자 배분 대상 총액 <strong>{formatKrw(companionTotalToDistribute)}</strong> · 배분 완료{' '}
+                    동행자 개인실비 배분 총액 <strong>{formatKrw(companionTotalToDistribute)}</strong> · 배분 완료{' '}
                     <strong className="text-emerald-700">{formatKrw(companionDistributedTotal)}</strong> · 미배분 잔액{' '}
                     <strong className={companionRemainingKrw > 0 ? 'text-amber-700' : 'text-emerald-700'}>
                       {formatKrw(companionRemainingKrw)} ({companionPendingCount}명)
@@ -1925,7 +1948,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
 
             {unassignedPersonalKrw > 0 && (
               <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-[11px] text-amber-900">
-                지출자가 지정되지 않은 개인 실비 <strong>{formatKrw(unassignedPersonalKrw)}</strong>이 있습니다. [개인 실비·환급] 탭에서 지출자를 선택해 주세요.
+                지출자가 지정되지 않은 개인 실비 <strong>{formatKrw(unassignedPersonalKrw)}</strong>이 있습니다. [개인환급] 탭에서 지출자를 선택해 주세요.
               </div>
             )}
 
@@ -1934,9 +1957,9 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                 <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                   <tr>
                     <th className="px-3 py-2">출장자 (직급)</th>
-                    <th className="px-3 py-2 text-right">개인 실비</th>
-                    <th className="px-3 py-2 text-right">직급별 제수당</th>
-                    <th className="px-3 py-2 text-right">배분/지급액 (KRW)</th>
+                    <th className="px-3 py-2 text-right">개인카드·현금 실비</th>
+                    <th className="px-3 py-2 text-right">본인 제수당</th>
+                    <th className="px-3 py-2 text-right">배분/수령액 (KRW)</th>
                     {payoutMode === 'consolidated' && (
                       <>
                         <th className="px-3 py-2 text-center">배분 완료</th>
@@ -1952,12 +1975,18 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                         {p.member.nameKr} ({p.member.rank || '미지정'})
                         {payoutMode === 'consolidated' && p.isRep && (
                           <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">
-                            대표 수령인 (본인분)
+                            대표 수령인 (본인)
                           </span>
                         )}
                       </td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap">{formatKrw(p.personalRealKrw)}</td>
-                      <td className="px-3 py-2.5 text-right whitespace-nowrap">{formatKrw(p.allowanceKrw)}</td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                        {p.isRep || p.allowanceKrw > 0 ? (
+                          formatKrw(p.allowanceKrw)
+                        ) : (
+                          <span className="text-[11px] text-slate-400">각자 별도</span>
+                        )}
+                      </td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap">
                         {payoutMode === 'consolidated' ? (
                           <input

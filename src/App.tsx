@@ -571,10 +571,12 @@ export function App() {
                   const nextMembers = b.members.map((m) =>
                     m.directoryId === entry.id || m.nameKr === entry.nameKr ? { ...m, rank: newRank } : m
                   );
-                  const nextAllowances = nextMembers.map((m) => {
-                    const existingAllow = b.allowances.find((a) => a.tripMemberId === m.id);
-                    return buildAutoAllowanceForMember(b.trip, m, currentPolicies, existingAllow);
-                  });
+                  const nextAllowances = nextMembers
+                    .filter((m) => b.allowances.some((a) => a.tripMemberId === m.id))
+                    .map((m) => {
+                      const existingAllow = b.allowances.find((a) => a.tripMemberId === m.id);
+                      return buildAutoAllowanceForMember(b.trip, m, currentPolicies, existingAllow);
+                    });
                   const isApplicant =
                     !b.application.applicantName || b.application.applicantName === entry.nameKr;
                   const nextBundle: TripBundle = {

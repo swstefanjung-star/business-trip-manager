@@ -197,8 +197,12 @@ export const PreTripTab: React.FC<Props> = ({
   const handleSaveTripInfo = async (e: React.FormEvent) => {
     e.preventDefault();
     const nextTrip = { ...bundle.trip, ...tripForm };
-    // 기간/지역등급 변경 시 제수당 일수·단가 자동 재계산
-    const nextAllowances = bundle.members.map((m) => {
+    // 기간/지역등급 변경 시 기존 제수당 대상(기본: 본인/대표 출장자)만 일수·단가 재계산
+    const targetMembers =
+      bundle.allowances.length > 0
+        ? bundle.members.filter((m) => bundle.allowances.some((a) => a.tripMemberId === m.id))
+        : bundle.members.filter((m, idx) => m.role === 'leader' || idx === 0).slice(0, 1);
+    const nextAllowances = targetMembers.map((m) => {
       const existing = bundle.allowances.find((a) => a.tripMemberId === m.id);
       return buildAutoAllowanceForMember(nextTrip, m, policies, existing);
     });
@@ -232,21 +236,31 @@ export const PreTripTab: React.FC<Props> = ({
     if (editingMemberId) {
       const updatedMember: TripMember = { id: editingMemberId, tripId: bundle.trip.id, ...mForm };
       const existingAllow = bundle.allowances.find((a) => a.tripMemberId === editingMemberId);
-      const rebuiltAllow = buildAutoAllowanceForMember(bundle.trip, updatedMember, policies, existingAllow);
+      const nextAllowances = existingAllow
+        ? bundle.allowances.map((a) =>
+            a.tripMemberId === editingMemberId
+              ? buildAutoAllowanceForMember(bundle.trip, updatedMember, policies, existingAllow)
+              : a
+          )
+        : updatedMember.role === 'leader' && bundle.allowances.length === 0
+          ? [buildAutoAllowanceForMember(bundle.trip, updatedMember, policies)]
+          : bundle.allowances;
       await onChangeBundle({
         ...bundle,
         members: bundle.members.map((m) => (m.id === editingMemberId ? updatedMember : m)),
-        allowances: existingAllow
-          ? bundle.allowances.map((a) => (a.tripMemberId === editingMemberId ? rebuiltAllow : a))
-          : [...bundle.allowances, rebuiltAllow],
+        allowances: nextAllowances,
       });
     } else {
       const newMember: TripMember = { id: uid(), tripId: bundle.trip.id, ...mForm };
-      const autoAllowance = buildAutoAllowanceForMember(bundle.trip, newMember, policies);
+      // 제수당은 본인(대표 출장자)만 자동 산정 — 동행자는 자동 생성하지 않음
+      const shouldCreateAllowance =
+        newMember.role === 'leader' || (bundle.members.length === 0 && bundle.allowances.length === 0);
       await onChangeBundle({
         ...bundle,
         members: [...bundle.members, newMember],
-        allowances: [...bundle.allowances, autoAllowance],
+        allowances: shouldCreateAllowance
+          ? [...bundle.allowances, buildAutoAllowanceForMember(bundle.trip, newMember, policies)]
+          : bundle.allowances,
       });
     }
     resetMemberForm();
@@ -269,6 +283,7 @@ export const PreTripTab: React.FC<Props> = ({
   };
 
   const handleImportFromDirectory = async (entry: MemberDirectoryEntry) => {
+    const isFirstLeader = bundle.members.length === 0;
     const newMember: TripMember = {
       id: uid(),
       tripId: bundle.trip.id,
@@ -277,17 +292,20 @@ export const PreTripTab: React.FC<Props> = ({
       nameEn: entry.nameEn,
       department: entry.department,
       rank: entry.rank,
-      role: bundle.members.length === 0 ? 'leader' : 'companion',
+      role: isFirstLeader ? 'leader' : 'companion',
       phone: entry.phone,
       email: entry.email,
       emergencyContact: entry.emergencyContact,
       notes: entry.notes,
     };
-    const autoAllowance = buildAutoAllowanceForMember(bundle.trip, newMember, policies);
+    const nextAllowances =
+      isFirstLeader && bundle.allowances.length === 0
+        ? [buildAutoAllowanceForMember(bundle.trip, newMember, policies)]
+        : bundle.allowances;
     await onChangeBundle({
       ...bundle,
       members: [...bundle.members, newMember],
-      allowances: [...bundle.allowances, autoAllowance],
+      allowances: nextAllowances,
     });
   };
 

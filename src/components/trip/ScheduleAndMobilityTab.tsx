@@ -476,7 +476,7 @@ export const ScheduleAndMobilityTab: React.FC<Props> = ({
                 </div>
                 <div className="grid grid-cols-7 divide-x divide-y divide-slate-100">
                   {cells.map((day, idx) => {
-                    if (!day) return <div key={`c-${idx}`} className="min-h-[82px] bg-slate-50/40" />;
+                    if (!day) return <div key={`c-${idx}`} className="min-h-[50px] sm:min-h-[82px] bg-slate-50/40" />;
                     const ymd = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
                     const inTrip = bundle.trip.startDate <= ymd && ymd <= bundle.trip.endDate;
                     const dayItems = bundle.schedules
@@ -489,7 +489,7 @@ export const ScheduleAndMobilityTab: React.FC<Props> = ({
                           setSelectedDate(ymd);
                           setSForm((prev) => ({ ...prev, date: ymd }));
                         }}
-                        className={`min-h-[82px] p-1.5 cursor-pointer transition space-y-1 ${
+                        className={`min-h-[50px] sm:min-h-[82px] p-1 sm:p-1.5 cursor-pointer transition space-y-0.5 sm:space-y-1 min-w-0 ${
                           selectedDate === ymd
                             ? 'bg-blue-100/70 ring-2 ring-inset ring-blue-500'
                             : inTrip
@@ -497,15 +497,23 @@ export const ScheduleAndMobilityTab: React.FC<Props> = ({
                               : 'hover:bg-slate-50'
                         }`}
                       >
-                        <div className="flex items-center justify-between">
-                          <span className={`font-bold ${inTrip ? 'text-blue-900' : 'text-slate-500'}`}>{day}</span>
+                        <div className="flex items-center justify-between gap-0.5">
+                          <span className={`text-[11px] sm:text-xs font-bold ${inTrip ? 'text-blue-900' : 'text-slate-500'}`}>{day}</span>
                           {inTrip && (
-                            <span className="text-[9px] px-1 rounded bg-blue-600 text-white font-bold">
+                            <span className="text-[8px] sm:text-[9px] px-1 rounded bg-blue-600 text-white font-bold whitespace-nowrap">
                               D{tripDates.indexOf(ymd) + 1}
                             </span>
                           )}
                         </div>
-                        <div className="space-y-0.5">
+                        {/* 모바일: 도트 + 건수 */}
+                        {dayItems.length > 0 && (
+                          <div className="sm:hidden flex items-center justify-center gap-0.5 pt-0.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
+                            <span className="text-[9px] font-bold text-blue-800">{dayItems.length}</span>
+                          </div>
+                        )}
+                        {/* 데스크톱: 시간 + 제목 */}
+                        <div className="hidden sm:block space-y-0.5">
                           {dayItems.slice(0, 3).map((it) => (
                             <div
                               key={it.id}
