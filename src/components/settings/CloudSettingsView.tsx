@@ -80,8 +80,19 @@ export const CloudSettingsView: React.FC<Props> = ({ onSynced }) => {
     const { error } = await fn;
     if (error) {
       setStatusMsg(`인증 실패: ${error.message}`);
+    } else if (mode === 'login') {
+      setStatusMsg('로그인 성공! 등록된 클라우드 출장 데이터를 자동으로 불러오는 중...');
+      await refreshAuth();
+      setSyncing(true);
+      try {
+        const res = await pullAllFromSupabase();
+        setSyncMsg(res.message);
+        if (res.ok && onSynced) await onSynced();
+      } finally {
+        setSyncing(false);
+      }
     } else {
-      setStatusMsg(mode === 'login' ? '로그인 성공!' : '가입 요청 완료 (이메일 인증을 확인하세요).');
+      setStatusMsg('가입 요청 완료! 메일함(hiairkorea81@gmail.com)에서 인증 링크를 1회 누른 뒤 [로그인]을 눌러 주세요.');
       void refreshAuth();
     }
   };

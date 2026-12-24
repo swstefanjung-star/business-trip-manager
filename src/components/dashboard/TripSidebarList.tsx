@@ -6,7 +6,6 @@ import {
   MapPin,
   Plane,
   Plus,
-  RefreshCw,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -40,7 +39,6 @@ interface Props {
     defaultExchangeRate: number;
   }) => Promise<void>;
   onDeleteTrip: (tripId: string) => Promise<void>;
-  onLoadDemo: () => Promise<void>;
   onOpenQuickIntake: () => void;
 }
 
@@ -60,7 +58,6 @@ export const TripSidebarList: React.FC<Props> = ({
   onSelectTrip,
   onCreateTrip,
   onDeleteTrip,
-  onLoadDemo,
   onOpenQuickIntake,
 }) => {
   const [filter, setFilter] = useState<'all' | 'active' | 'settling' | 'ready'>('all');
@@ -117,13 +114,6 @@ export const TripSidebarList: React.FC<Props> = ({
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-extrabold text-slate-900">출장 목록 ({bundles.length})</h2>
           <div className="flex items-center gap-1">
-            <button
-              onClick={() => void onLoadDemo()}
-              className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-800"
-              title="샘플 출장 추가"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
             <button
               onClick={onOpenQuickIntake}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"

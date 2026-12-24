@@ -309,6 +309,28 @@ export const COUNTRY_GUIDES: CountryGuideInfo[] = [
     emergencyNote: '긴급 통합 112',
     defaultCoords: [52.3676, 4.9041],
   },
+  {
+    iso2: 'NO',
+    nameKr: '노르웨이',
+    aliases: ['노르웨이', 'norway', '오슬로', 'oslo', '베르겐', '스타방에르', '트론헤임'],
+    currencyCode: 'NOK',
+    currencyName: '노르웨이 크로네 (NOK)',
+    currencySymbol: 'kr',
+    timeDiffFromKst: '한국보다 -8시간 (서머타임 -7시간)',
+    voltagePlug: '230V / 50Hz (C·F타입, 한국 플러그 호환)',
+    tipCulture: '팁 의무 없음 (봉사료 포함, 고급 식당 만족 시 5~10% 반올림 선택)',
+    paymentCulture: '거의 완전한 비현금(Cashless) 사회 — 비접촉 비자/마스터 카드 필수',
+    businessCulture: [
+      '수평적 조직 문화와 실용적·간결한 의사소통 선호, 직함보다 이름 호칭 보편화',
+      '약속 시간 엄수 및 정시 퇴근(워라밸) 존중, 사전 회의 안건 공유 권장',
+    ],
+    culturalTips: [
+      '오슬로 공항(OSL)에서 시내 중앙역까지 공항철도 Flytoget(약 19분) 또는 Vy 열차(약 23분) 편리',
+      '쉥겐 지역 소속 — 암스테르담 등 경유지 공항에서 쉥겐 입국 심사 진행',
+    ],
+    emergencyNote: '경찰 112 / 구급 113 / 주노르웨이 한국대사관 +47-22-54-70-90',
+    defaultCoords: [59.9139, 10.7522],
+  },
 ];
 
 export const AIRPORT_COORDS: Record<string, { name: string; lat: number; lng: number }> = {
@@ -332,6 +354,7 @@ export const AIRPORT_COORDS: Record<string, { name: string; lat: number; lng: nu
   FRA: { name: '프랑크푸르트 공항 (FRA)', lat: 50.0379, lng: 8.5622 },
   MUC: { name: '뮌헨 공항 (MUC)', lat: 48.3537, lng: 11.775 },
   AMS: { name: '암스테르담 스키폴 공항 (AMS)', lat: 52.3105, lng: 4.7683 },
+  OSL: { name: '오슬로 가르데르모엔 공항 (OSL)', lat: 60.1976, lng: 11.1004 },
   SIN: { name: '싱가포르 창이 공항 (SIN)', lat: 1.3644, lng: 103.9915 },
   HKG: { name: '홍콩 국제공항 (HKG)', lat: 22.308, lng: 113.9185 },
   TPE: { name: '타이베이 타오위안 공항 (TPE)', lat: 25.0797, lng: 121.2342 },
@@ -366,6 +389,7 @@ export const CITY_COORDS: Record<string, { lat: number; lng: number; queryEn: st
   베를린: { lat: 52.52, lng: 13.405, queryEn: 'Berlin' },
   뮌헨: { lat: 48.1351, lng: 11.582, queryEn: 'Munich' },
   암스테르담: { lat: 52.3676, lng: 4.9041, queryEn: 'Amsterdam' },
+  오슬로: { lat: 59.9139, lng: 10.7522, queryEn: 'Oslo' },
   싱가포르: { lat: 1.3521, lng: 103.8198, queryEn: 'Singapore' },
   상하이: { lat: 31.2304, lng: 121.4737, queryEn: 'Shanghai' },
   베이징: { lat: 39.9042, lng: 116.4074, queryEn: 'Beijing' },

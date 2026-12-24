@@ -8,7 +8,6 @@ import {
   HardDrive,
   MapPin,
   Plus,
-  RefreshCw,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -39,7 +38,6 @@ interface Props {
     defaultExchangeRate: number;
   }) => Promise<void>;
   onDeleteTrip: (tripId: string) => Promise<void>;
-  onLoadDemo: () => Promise<void>;
   onOpenArchiveVault: () => void;
 }
 
@@ -58,7 +56,6 @@ export const TripDashboard: React.FC<Props> = ({
   onSelectTrip,
   onCreateTrip,
   onDeleteTrip,
-  onLoadDemo,
   onOpenArchiveVault,
 }) => {
   const [filter, setFilter] = useState<'all' | 'active' | 'settling' | 'ready_archive'>('all');
@@ -122,13 +119,6 @@ export const TripDashboard: React.FC<Props> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={onLoadDemo}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            샘플 출장 추가
-          </button>
           <button
             onClick={() => setShowNew(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-blue-700 text-white hover:bg-blue-800 shadow-sm"

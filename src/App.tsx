@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Archive, Briefcase, Calendar, Cloud, Coins, LayoutDashboard, RefreshCw } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Archive, Briefcase, Calendar, Cloud, Coins, LayoutDashboard, Lock, LogIn, RefreshCw } from 'lucide-react';
 import {
   AllowancePolicy,
   ArchivedTripRecord,
@@ -24,7 +24,13 @@ import {
   saveTripBundle,
   setMeta,
 } from './services/storage/localDb';
-import { DEMO_DIRECTORY, createDemoTripBundle } from './utils/demoSeed';
+import { getSupabaseClient, isSupabaseConfigured } from './services/storage/supabaseClient';
+import {
+  pullAllFromSupabase,
+  purgeTripFromSupabase,
+  pushFullTripToSupabase,
+} from './services/storage/supabaseSync';
+import { getCollectionEmail } from './utils/emailParser';
 import { isElectronDesktop } from './utils/archivePackage';
 import { uid } from './utils/format';
 import { TripSidebarList } from './components/dashboard/TripSidebarList';
@@ -37,6 +43,9 @@ import { CloudSettingsView } from './components/settings/CloudSettingsView';
 import { FilePreviewModal } from './components/common/FilePreviewModal';
 
 type NavView = 'trips' | 'calendar' | 'policies' | 'archive' | 'cloud';
+
+const DEMO_DIR_IDS = new Set(['dir-1', 'dir-2', 'dir-3']);
+const DEMO_DIR_NAMES = new Set(['김민수', '이지연', '박준호']);
 
 export function App() {
   const [nav, setNav] = useState<NavView>('trips');
@@ -58,6 +67,13 @@ export function App() {
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [reloadingApp, setReloadingApp] = useState(false);
+  const [signedInEmail, setSignedInEmail] = useState('');
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [quickEmail, setQuickEmail] = useState(getCollectionEmail());
+  const [quickPassword, setQuickPassword] = useState('');
+  const [quickAuthMsg, setQuickAuthMsg] = useState('');
+  const [quickAuthBusy, setQuickAuthBusy] = useState(false);
+  const initialPullDoneRef = useRef(false);
 
   const handleRefreshApp = async () => {
     setReloadingApp(true);
@@ -74,7 +90,7 @@ export function App() {
   };
 
   const loadAll = useCallback(async () => {
-    const initialized = await getMeta<boolean>('seeded_v1');
+    const demoCleaned = await getMeta<boolean>('demo_cleaned_v2');
     const [existingTrips, existingPolicies, existingDir, existingArchives] = await Promise.all([
       listTripBundles(),
       listAllowancePolicies(),
@@ -85,15 +101,30 @@ export function App() {
     let finalTrips = existingTrips;
     let finalDir = existingDir;
 
-    if (!initialized && existingTrips.length === 0) {
-      const demo = createDemoTripBundle();
-      await saveTripBundle(demo);
-      for (const d of DEMO_DIRECTORY) {
-        await saveMemberDirectoryEntry(d);
+    // 기존에 자동 생성됐던 도쿄 샘플 출장 및 가상 주소록 1회 자동 삭제
+    if (!demoCleaned) {
+      let changed = false;
+      for (const b of existingTrips) {
+        if (
+          b.trip.id === 'demo-trip-tokyo-2026' ||
+          b.trip.id.startsWith('demo-trip-') ||
+          b.trip.title.includes('도쿄 파트너사 기술 협의 및 신규 계약 출장')
+        ) {
+          await deleteTripBundle(b.trip.id);
+          changed = true;
+        }
       }
-      await setMeta('seeded_v1', true);
-      finalTrips = await listTripBundles();
-      finalDir = await listMemberDirectory();
+      for (const d of existingDir) {
+        if (DEMO_DIR_IDS.has(d.id) && DEMO_DIR_NAMES.has(d.nameKr)) {
+          await deleteMemberDirectoryEntry(d.id);
+          changed = true;
+        }
+      }
+      await setMeta('demo_cleaned_v2', true);
+      if (changed) {
+        finalTrips = await listTripBundles();
+        finalDir = await listMemberDirectory();
+      }
     }
 
     const stats = await computeStorageUsage();
@@ -109,9 +140,84 @@ export function App() {
     setReady(true);
   }, []);
 
-  useEffect(() => {
-    void loadAll();
+  const syncPullIfSignedIn = useCallback(async () => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { data } = await client.auth.getUser();
+    const userEmail = data.user?.email || '';
+    setSignedInEmail(userEmail);
+    if (!userEmail) return;
+    setCloudSyncing(true);
+    try {
+      const res = await pullAllFromSupabase();
+      if (res.ok) {
+        await loadAll();
+      }
+    } finally {
+      setCloudSyncing(false);
+    }
   }, [loadAll]);
+
+  useEffect(() => {
+    void (async () => {
+      await loadAll();
+      if (!initialPullDoneRef.current) {
+        initialPullDoneRef.current = true;
+        await syncPullIfSignedIn();
+      }
+    })();
+
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { data: sub } = client.auth.onAuthStateChange((_event, session) => {
+      const email = session?.user?.email || '';
+      setSignedInEmail(email);
+    });
+    return () => {
+      sub.subscription.unsubscribe();
+    };
+  }, [loadAll, syncPullIfSignedIn]);
+
+  const handleQuickCloudAuth = async (mode: 'login' | 'signup') => {
+    const client = getSupabaseClient();
+    if (!client) {
+      setQuickAuthMsg('Supabase 연결 설정을 확인해 주세요.');
+      return;
+    }
+    if (!quickEmail.trim() || quickPassword.length < 6) {
+      setQuickAuthMsg('이메일과 6자 이상 비밀번호를 입력해 주세요.');
+      return;
+    }
+    setQuickAuthBusy(true);
+    setQuickAuthMsg('');
+    try {
+      const { error } =
+        mode === 'login'
+          ? await client.auth.signInWithPassword({ email: quickEmail.trim(), password: quickPassword })
+          : await client.auth.signUp({ email: quickEmail.trim(), password: quickPassword });
+      if (error) {
+        setQuickAuthMsg(`인증 실패: ${error.message}`);
+        return;
+      }
+      if (mode === 'login') {
+        setQuickPassword('');
+        setQuickAuthMsg('로그인 성공! 출장 목록을 불러오는 중...');
+        await syncPullIfSignedIn();
+        setQuickAuthMsg('');
+      } else {
+        setQuickAuthMsg(
+          `${quickEmail.trim()} 메일함에서 인증 링크를 1회 누른 뒤 [로그인]을 눌러 주세요.`
+        );
+      }
+    } finally {
+      setQuickAuthBusy(false);
+    }
+  };
+
+  const syncBundleInBackground = (bundle: TripBundle) => {
+    if (!signedInEmail) return;
+    void pushFullTripToSupabase(bundle);
+  };
 
   const handleCreateTrip = async (payload: {
     title: string;
@@ -179,6 +285,7 @@ export function App() {
       files: [],
     };
     await saveTripBundle(bundle);
+    syncBundleInBackground(bundle);
     await loadAll();
     setSelectedTripId(id);
     setMobileShowDetail(true);
@@ -189,31 +296,24 @@ export function App() {
     await saveTripBundle(next);
     setBundles((prev) => prev.map((b) => (b.trip.id === next.trip.id ? next : b)));
     setUsage(await computeStorageUsage());
+    syncBundleInBackground(next);
   };
 
   const handleDeleteTrip = async (tripId: string) => {
     await deleteTripBundle(tripId);
+    if (signedInEmail) {
+      void purgeTripFromSupabase(tripId, 'full');
+    }
     await loadAll();
   };
 
   const handleCreateQuickBundle = async (bundle: TripBundle) => {
     await saveTripBundle(bundle);
+    syncBundleInBackground(bundle);
     await loadAll();
     setSelectedTripId(bundle.trip.id);
     setMobileShowDetail(true);
     setNav('trips');
-  };
-
-  const handleLoadDemo = async () => {
-    const demo = createDemoTripBundle();
-    demo.trip.id = uid();
-    demo.application.tripId = demo.trip.id;
-    demo.report.tripId = demo.trip.id;
-    demo.trip.title = `${demo.trip.title} (샘플)`;
-    await saveTripBundle(demo);
-    await loadAll();
-    setSelectedTripId(demo.trip.id);
-    setMobileShowDetail(true);
   };
 
   const activeBundle = selectedTripId ? bundles.find((b) => b.trip.id === selectedTripId) || null : null;
@@ -293,7 +393,78 @@ export function App() {
       </header>
 
       {/* 메인 콘텐츠 */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 py-5">
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 py-5 space-y-4">
+        {/* 모바일·PC 간편 클라우드 로그인 배너 (미로그인 + Supabase 연결됨) */}
+        {ready && isSupabaseConfigured() && !signedInEmail && nav !== 'cloud' && (
+          <div className="bg-white rounded-xl border border-blue-200 shadow-xs p-4 space-y-3 no-print">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                  <Lock className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-slate-900">
+                    등록된 출장 불러오기 (본인 계정 보안 연동)
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    처음 1회만 로그인하면 모바일에 유지되며, 클라우드에 등록된 출장이 자동으로 동기화됩니다.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <input
+                type="email"
+                value={quickEmail}
+                onChange={(e) => setQuickEmail(e.target.value)}
+                placeholder="이메일"
+                className="px-3 py-2 border border-slate-300 rounded-lg"
+              />
+              <input
+                type="password"
+                value={quickPassword}
+                onChange={(e) => setQuickPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleQuickCloudAuth('login');
+                }}
+                placeholder="비밀번호 (6자 이상)"
+                className="px-3 py-2 border border-slate-300 rounded-lg"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={quickAuthBusy}
+                  onClick={() => void handleQuickCloudAuth('login')}
+                  className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 font-bold rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  {quickAuthBusy ? '연결중...' : '로그인'}
+                </button>
+                <button
+                  type="button"
+                  disabled={quickAuthBusy}
+                  onClick={() => void handleQuickCloudAuth('signup')}
+                  className="px-3 py-2 font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                >
+                  최초 설정
+                </button>
+              </div>
+            </div>
+            {quickAuthMsg && (
+              <div className="text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+                {quickAuthMsg}
+              </div>
+            )}
+          </div>
+        )}
+
+        {cloudSyncing && (
+          <div className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 flex items-center gap-2 no-print">
+            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            클라우드에서 최신 출장 데이터를 동기화하는 중...
+          </div>
+        )}
+
         {!ready ? (
           <div className="text-center py-20 text-sm text-slate-500">출장 데이터를 불러오는 중...</div>
         ) : nav === 'trips' ? (
@@ -310,7 +481,6 @@ export function App() {
                 }}
                 onCreateTrip={handleCreateTrip}
                 onDeleteTrip={handleDeleteTrip}
-                onLoadDemo={handleLoadDemo}
                 onOpenQuickIntake={() => setShowQuickIntake(true)}
               />
             </div>

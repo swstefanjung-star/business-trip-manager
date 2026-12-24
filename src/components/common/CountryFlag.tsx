@@ -185,6 +185,16 @@ export const CountryFlag: React.FC<Props> = ({ country, city, size = 'md' }) => 
             <rect y="13.34" width="30" height="6.67" fill="#21468b" />
           </svg>
         );
+      case 'NO':
+        return (
+          <svg viewBox="0 0 30 20" className="w-full h-full">
+            <rect width="30" height="20" fill="#ba0c2f" />
+            <rect x="8" width="5" height="20" fill="#ffffff" />
+            <rect y="7.5" width="30" height="5" fill="#ffffff" />
+            <rect x="9.25" width="2.5" height="20" fill="#00205b" />
+            <rect y="8.75" width="30" height="2.5" fill="#00205b" />
+          </svg>
+        );
       default:
         return (
           <svg viewBox="0 0 30 20" className="w-full h-full">
