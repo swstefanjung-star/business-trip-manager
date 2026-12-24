@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Archive, Briefcase, Calendar, Cloud, Coins, LayoutDashboard, RefreshCw } from 'lucide-react';
+import { Archive, ArrowLeft, Briefcase, Calendar, Cloud, Coins, LayoutDashboard, RefreshCw } from 'lucide-react';
 import {
   AllowancePolicy,
   ArchivedTripRecord,
@@ -37,6 +37,7 @@ import {
 import { DEFAULT_ALLOWANCE_POLICIES, buildAutoAllowanceForMember } from './utils/allowanceCalc';
 import { isElectronDesktop } from './utils/archivePackage';
 import { uid } from './utils/format';
+import { CountryFlag } from './components/common/CountryFlag';
 import { TripSidebarList } from './components/dashboard/TripSidebarList';
 import { TripCalendarView } from './components/dashboard/TripCalendarView';
 import { QuickIntakeModal } from './components/dashboard/QuickIntakeModal';
@@ -75,6 +76,7 @@ export function App() {
   const [signedInEmail, setSignedInEmail] = useState('');
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const initialPullDoneRef = useRef(false);
+  const lastSyncTimeRef = useRef(0);
 
   const handleRefreshApp = async () => {
     setReloadingApp(true);
@@ -174,6 +176,9 @@ export function App() {
     const userEmail = data.user?.email || '';
     setSignedInEmail(userEmail);
     if (!userEmail) return;
+    const now = Date.now();
+    if (now - lastSyncTimeRef.current < 4000) return;
+    lastSyncTimeRef.current = now;
     setCloudSyncing(true);
     try {
       const res = await pullAllFromSupabase();
@@ -196,9 +201,15 @@ export function App() {
 
     const client = getSupabaseClient();
     if (!client) return;
-    const { data: sub } = client.auth.onAuthStateChange((_event, session) => {
+    const { data: sub } = client.auth.onAuthStateChange((event, session) => {
       const email = session?.user?.email || '';
       setSignedInEmail(email);
+      if (event === 'SIGNED_IN' && email) {
+        if (window.location.search.includes('code=') || window.location.hash.includes('access_token=')) {
+          window.history.replaceState({}, document.title, `${window.location.origin}${window.location.pathname}`);
+        }
+        void syncPullIfSignedIn();
+      }
     });
     return () => {
       sub.subscription.unsubscribe();
@@ -311,40 +322,89 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
-      {/* 상단 글로벌 네비게이션 (모바일에서도 새로고침 버튼 항상 고정 노출) */}
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 no-print">
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-4 py-2 sm:py-0 sm:h-14 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4">
-          <div className="flex items-center justify-between w-full sm:w-auto gap-2">
+      {/* 상단 글로벌 네비게이션: 모바일 1줄 슬림 앱바 / 데스크톱 전체 메뉴 */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 no-print">
+        {/* 모바일 전용 슬림 1줄 헤더 */}
+        <div className="sm:hidden h-12 px-3 flex items-center justify-between gap-2">
+          {nav === 'trips' && mobileShowDetail && activeBundle ? (
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <button
+                onClick={() => setMobileShowDetail(false)}
+                className="inline-flex items-center gap-0.5 px-1.5 py-1 -ml-1 rounded-lg text-xs font-bold text-slate-700 active:bg-slate-100 shrink-0"
+                aria-label="출장 목록으로 돌아가기"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                목록
+              </button>
+              <CountryFlag
+                country={activeBundle.trip.destinationCountry}
+                city={activeBundle.trip.destinationCity}
+                size="sm"
+              />
+              <span className="text-sm font-extrabold text-slate-900 truncate">{activeBundle.trip.title}</span>
+            </div>
+          ) : (
             <button
               onClick={() => {
                 setNav('trips');
                 setMobileShowDetail(false);
               }}
-              className="flex items-center gap-2 font-extrabold text-slate-900 tracking-tight"
+              className="flex items-center gap-2 font-extrabold text-slate-900 tracking-tight min-w-0"
             >
-              <div className="w-8 h-8 rounded-lg bg-blue-700 text-white flex items-center justify-center shrink-0">
-                <Briefcase className="w-4 h-4" />
+              <div className="w-7 h-7 rounded-lg bg-blue-700 text-white flex items-center justify-center shrink-0">
+                <Briefcase className="w-3.5 h-3.5" />
               </div>
-              <span className="text-base">TripFlow</span>
-              <span className="hidden md:inline text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
-                출장관리 · 0원 무료
-              </span>
+              <span className="text-sm">TripFlow</span>
+              {isSupabaseConfigured() && (
+                <span
+                  className={`w-2 h-2 rounded-full ${signedInEmail ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                  title={signedInEmail ? `${signedInEmail} 연결됨` : '클라우드 로그인 필요'}
+                />
+              )}
             </button>
+          )}
 
-            {/* 모바일 우측 고정 새로고침 버튼 (홈 화면 PWA 모드에서도 항상 노출) */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isSupabaseConfigured() && !signedInEmail && nav !== 'cloud' && (
+              <button
+                onClick={() => setNav('cloud')}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 active:bg-amber-100"
+              >
+                로그인
+              </button>
+            )}
             <button
               onClick={() => void handleRefreshApp()}
               disabled={reloadingApp}
-              className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border border-blue-200 bg-blue-50 text-blue-800 active:bg-blue-100 shrink-0"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 active:bg-blue-100"
               title="최신 버전으로 새로고침"
+              aria-label="새로고침"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${reloadingApp ? 'animate-spin' : ''}`} />
-              새로고침
             </button>
           </div>
+        </div>
 
-          <div className="flex items-center gap-1 w-full sm:w-auto justify-between sm:justify-end">
-            <nav className="flex items-center gap-1 overflow-x-auto pb-0.5 sm:pb-0">
+        {/* 데스크톱/태블릿 상단 네비게이션 */}
+        <div className="hidden sm:flex max-w-[1440px] mx-auto px-4 h-14 items-center justify-between gap-4">
+          <button
+            onClick={() => {
+              setNav('trips');
+              setMobileShowDetail(false);
+            }}
+            className="flex items-center gap-2 font-extrabold text-slate-900 tracking-tight shrink-0"
+          >
+            <div className="w-8 h-8 rounded-lg bg-blue-700 text-white flex items-center justify-center shrink-0">
+              <Briefcase className="w-4 h-4" />
+            </div>
+            <span className="text-base">TripFlow</span>
+            <span className="hidden md:inline text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+              출장관리 · 0원 무료
+            </span>
+          </button>
+
+          <div className="flex items-center gap-1 justify-end">
+            <nav className="flex items-center gap-1">
               {[
                 { id: 'trips', label: '출장 리스트', icon: LayoutDashboard },
                 { id: 'calendar', label: '출장 달력', icon: Calendar },
@@ -359,7 +419,7 @@ export function App() {
                   <button
                     key={item.id}
                     onClick={() => setNav(item.id as NavView)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
                       isActive ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-100'
                     }`}
                   >
@@ -376,11 +436,10 @@ export function App() {
               })}
             </nav>
 
-            {/* 데스크톱/PC 앱 우측 고정 새로고침 버튼 */}
             <button
               onClick={() => void handleRefreshApp()}
               disabled={reloadingApp}
-              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 ml-1 rounded-lg text-xs font-bold border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 whitespace-nowrap transition shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 ml-1 rounded-lg text-xs font-bold border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 whitespace-nowrap transition shrink-0"
               title="최신 버전으로 앱 화면 갱신 (캐시 초기화 후 새로고침)"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${reloadingApp ? 'animate-spin' : ''}`} />
@@ -390,8 +449,8 @@ export function App() {
         </div>
       </header>
 
-      {/* 메인 콘텐츠 */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 py-5 space-y-4 print:max-w-none print:px-0 print:py-0">
+      {/* 메인 콘텐츠 (모바일은 하단 탭바 여백 확보) */}
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-4 pt-3 pb-24 sm:py-5 space-y-3 sm:space-y-4 print:max-w-none print:px-0 print:py-0">
         {cloudSyncing && (
           <div className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 flex items-center gap-2 no-print">
             <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -403,12 +462,14 @@ export function App() {
           <div className="text-center py-20 text-sm text-slate-500">출장 데이터를 불러오는 중...</div>
         ) : nav === 'trips' ? (
           /* 좌측 출장 카드 리스트 + 우측 핵심 탭 Split View */
-          <div className="flex flex-col lg:flex-row gap-5 items-start print:block">
+          <div className="flex flex-col lg:flex-row gap-4 lg:gap-5 items-start print:block">
             <div className={`w-full lg:w-auto no-print ${mobileShowDetail ? 'hidden lg:block' : 'block'}`}>
               <TripSidebarList
                 bundles={bundles}
                 selectedTripId={selectedTripId}
                 usage={usage}
+                signedInEmail={signedInEmail}
+                onGoLogin={isSupabaseConfigured() ? () => setNav('cloud') : undefined}
                 onSelectTrip={(id) => {
                   setSelectedTripId(id);
                   setMobileShowDetail(true);
@@ -576,6 +637,53 @@ export function App() {
           }}
         />
       )}
+
+      {/* 모바일 전용 하단 고정 네비게이션 바 */}
+      <nav
+        aria-label="모바일 하단 메뉴"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 pb-safe no-print"
+      >
+        <div className="grid grid-cols-5 h-14">
+          {[
+            { id: 'trips', label: '출장', icon: LayoutDashboard },
+            { id: 'calendar', label: '달력', icon: Calendar },
+            { id: 'policies', label: '제수당', icon: Coins },
+            { id: 'archive', label: '보관함', icon: Archive },
+            { id: 'cloud', label: signedInEmail ? '연동' : '로그인', icon: Cloud },
+          ].map((item) => {
+            const Icon = item.icon;
+            const isActive = nav === item.id;
+            const isCloudBtn = item.id === 'cloud';
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  if (item.id === 'trips' && nav === 'trips') {
+                    setMobileShowDetail(false);
+                  }
+                  setNav(item.id as NavView);
+                }}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition active:bg-slate-100 ${
+                  isActive ? 'text-blue-700' : 'text-slate-500'
+                }`}
+              >
+                <span className="relative">
+                  <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.4]' : 'stroke-[1.8]'}`} />
+                  {isCloudBtn && isSupabaseConfigured() && (
+                    <span
+                      className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ring-2 ring-white ${
+                        signedInEmail ? 'bg-emerald-500' : 'bg-amber-500'
+                      }`}
+                    />
+                  )}
+                </span>
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }

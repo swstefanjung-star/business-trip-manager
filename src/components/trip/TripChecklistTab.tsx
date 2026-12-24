@@ -33,7 +33,12 @@ interface Props {
 }
 
 export const TripChecklistTab: React.FC<Props> = ({ bundle, onChangeBundle, onJump }) => {
-  const [phaseView, setPhaseView] = useState<'both' | 'pre' | 'post'>('both');
+  const [phaseView, setPhaseView] = useState<'both' | 'pre' | 'post'>(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 640) {
+      return bundle.trip.status === 'preparing' || bundle.trip.status === 'in_progress' ? 'pre' : 'post';
+    }
+    return 'both';
+  });
   const [newPreText, setNewPreText] = useState('');
   const [newPostText, setNewPostText] = useState('');
 
@@ -461,31 +466,31 @@ export const TripChecklistTab: React.FC<Props> = ({ bundle, onChangeBundle, onJu
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 sm:space-y-4">
       {/* 상단 안내 + 출장 전/후 요약 바 */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-4 space-y-2.5 sm:space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
               <Sparkles className="w-4 h-4 text-blue-700" />
               출장 전 · 후 자동 연동 체크리스트
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="hidden sm:block text-xs text-slate-500 mt-0.5">
               이메일·AI·앱에서 정리된 정보(항공권, 호텔확약서, 여권, 일정, 제수당, 영수증, 보고서, ERP 전표 등)는{' '}
               <strong className="text-emerald-700">자동으로 &apos;완성&apos; 표기</strong>됩니다.
             </p>
           </div>
-          <div className="flex items-center gap-1.5 text-xs">
+          <div className="grid grid-cols-3 sm:flex items-center gap-1.5 text-xs">
             {[
-              { id: 'both', label: '전체 (전·후)' },
               { id: 'pre', label: `출장 전 (${evaluation.pre.completedCount}/${evaluation.pre.totalCount})` },
               { id: 'post', label: `출장 후 (${evaluation.post.completedCount}/${evaluation.post.totalCount})` },
+              { id: 'both', label: '전체 보기' },
             ].map((f) => (
               <button
                 key={f.id}
                 type="button"
                 onClick={() => setPhaseView(f.id as typeof phaseView)}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+                className={`px-2 sm:px-3 py-1.5 rounded-lg font-semibold text-center whitespace-nowrap transition ${
                   phaseView === f.id
                     ? 'bg-slate-900 text-white'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'

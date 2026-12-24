@@ -52,6 +52,7 @@ interface Props {
   bundle: TripBundle;
   policies: AllowancePolicy[];
   forcedSub?: ExpenseSubTab;
+  openFormSignal?: number;
   onChangeBundle: (next: TripBundle) => Promise<void>;
   onPreviewFile: (fileId: string) => void;
 }
@@ -66,14 +67,23 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
   bundle,
   policies,
   forcedSub,
+  openFormSignal,
   onChangeBundle,
   onPreviewFile,
 }) => {
   const [sub, setSub] = useState<ExpenseSubTab>(forcedSub || 'all');
+  const [mobileFormOpen, setMobileFormOpen] = useState(false);
 
   useEffect(() => {
     if (forcedSub) setSub(forcedSub);
   }, [forcedSub]);
+
+  useEffect(() => {
+    if (openFormSignal && openFormSignal > 0) {
+      setSub('all');
+      setMobileFormOpen(true);
+    }
+  }, [openFormSignal]);
   const [memberFilter, setMemberFilter] = useState<string>('all');
   const [printMode, setPrintMode] = useState<'corp' | 'personal' | 'all' | 'receipts'>('all');
   const [gridCols, setGridCols] = useState<2 | 4 | 6>(4);
@@ -415,6 +425,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
 
   const resetForm = () => {
     setEditingExpId(null);
+    setMobileFormOpen(false);
     setForm({
       date: bundle.trip.startDate,
       settlementType: 'corporate_card',
@@ -437,6 +448,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
 
   const startEditExpense = (ex: ExpenseItem) => {
     setEditingExpId(ex.id);
+    setMobileFormOpen(true);
     setForm({
       date: ex.date,
       settlementType: ex.settlementType,
@@ -741,34 +753,34 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* 서브 탭 + 지출자 필터 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 no-print">
-        <div className="flex flex-wrap gap-2">
+      {/* 서브 탭 + 지출자 필터 (모바일 1줄 가로 스크롤) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 no-print">
+        <div className="flex flex-nowrap sm:flex-wrap gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar -mx-1 px-1 pb-0.5">
           {[
             {
               id: 'all',
               label:
                 companyDirectExpenses.length > 0
-                  ? `전체 실비 (${settleableExpenses.length} · 제외 ${companyDirectExpenses.length})`
+                  ? `전체 (${settleableExpenses.length}·제외${companyDirectExpenses.length})`
                   : `전체 실비 (${settleableExpenses.length})`,
             },
-            { id: 'corp', label: `법인카드 정산 (${corpExpenses.length})` },
-            { id: 'personal', label: `개인 실비·환급 (${personalExpenses.length})` },
-            { id: 'allowances', label: `직급별 제수당 (${bundle.allowances.length}명)` },
+            { id: 'corp', label: `법인카드 (${corpExpenses.length})` },
+            { id: 'personal', label: `개인환급 (${personalExpenses.length})` },
+            { id: 'allowances', label: `제수당 (${bundle.allowances.length}명)` },
             {
               id: 'consolidated',
               label:
                 payoutMode === 'consolidated'
-                  ? `일괄 수령·배분 (${bundle.members.length}명 · 대표)`
-                  : `일괄 수령·배분`,
+                  ? `일괄배분 (${bundle.members.length}명)`
+                  : `일괄배분`,
             },
-            { id: 'erp', label: 'ERP 정산서 (hiair)' },
-            { id: 'print', label: '증빙서류 A4 출력 (AD-023)' },
+            { id: 'erp', label: 'ERP (hiair)' },
+            { id: 'print', label: 'A4 출력 (AD-023)' },
           ].map((t) => (
             <button
               key={t.id}
               onClick={() => setSub(t.id as typeof sub)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition ${
                 sub === t.id
                   ? t.id === 'print'
                     ? 'bg-slate-900 text-white'
@@ -793,7 +805,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
           <select
             value={memberFilter}
             onChange={(e) => setMemberFilter(e.target.value)}
-            className="text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+            className="text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white self-start sm:self-auto"
           >
             <option value="all">전체 지출자</option>
             {bundle.members.map((m) => (
@@ -807,7 +819,19 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
 
       {/* 1~3. 실비 영수증 등록/수정 및 목록 + 소계 표 */}
       {(sub === 'all' || sub === 'corp' || sub === 'personal') && (
-        <div className="space-y-4 no-print">
+        <div className="space-y-3 sm:space-y-4 no-print">
+          {/* 모바일 전용 원탭 영수증 촬영 · 경비 입력 펼치기 버튼 */}
+          {!mobileFormOpen && !editingExpId && (
+            <button
+              type="button"
+              onClick={() => setMobileFormOpen(true)}
+              className="sm:hidden w-full py-3 px-4 rounded-xl bg-indigo-700 text-white text-xs font-extrabold shadow-sm flex items-center justify-center gap-2 active:scale-[0.99] transition"
+            >
+              <Camera className="w-4 h-4" />
+              영수증 촬영 · 새 경비 등록하기
+            </button>
+          )}
+
           {/* 국내 자차 마일리지 계산기 (QHSEI-030 첨부 2) */}
           {showMileageCalc && (
             <form
@@ -880,19 +904,32 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
             </form>
           )}
 
-          <form onSubmit={handleSubmitExpense} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 text-xs">
+          <form
+            onSubmit={handleSubmitExpense}
+            className={`bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 space-y-3 text-xs ${
+              mobileFormOpen || editingExpId ? 'block' : 'hidden sm:block'
+            }`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-bold text-slate-900">
                   {editingExpId ? '경비·영수증 항목 수정 중' : '영수증 촬영 · 경비 등록 (자동 압축)'}
                 </h3>
-                {editingExpId && (
+                {editingExpId ? (
                   <button
                     type="button"
                     onClick={resetForm}
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 text-slate-600"
                   >
                     <X className="w-3 h-3" /> 수정 취소
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setMobileFormOpen(false)}
+                    className="sm:hidden inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 text-slate-600"
+                  >
+                    <X className="w-3 h-3" /> 접기
                   </button>
                 )}
               </div>
@@ -1152,8 +1189,154 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
             {rateMsg && <div className="text-[11px] text-blue-700">{rateMsg}</div>}
           </form>
 
-          {/* 실비 내역 테이블 */}
-          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+          {/* 모바일 전용 실비 카드 리스트 (가로 스크롤 없이 한눈에 확인·영수증 촬영) */}
+          <div className="md:hidden space-y-2.5">
+            {displayedExpenses.length === 0 ? (
+              <div className="bg-white rounded-xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">
+                등록된 경비 내역이 없습니다.
+                <br />
+                위의 <strong>[영수증 촬영 · 새 경비 등록하기]</strong>를 눌러 추가해 보세요.
+              </div>
+            ) : (
+              displayedExpenses.map((ex) => {
+                const isCompanyDirect = ex.settlementType === 'company_direct';
+                return (
+                  <div
+                    key={ex.id}
+                    className={`rounded-xl border p-3.5 space-y-2 shadow-xs ${
+                      editingExpId === ex.id
+                        ? 'bg-blue-50/70 border-blue-400'
+                        : isCompanyDirect
+                          ? 'bg-purple-50/40 border-purple-200'
+                          : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-mono font-semibold text-slate-600">{ex.date}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold truncate ${
+                            ex.settlementType === 'corporate_card'
+                              ? 'bg-slate-100 text-slate-800'
+                              : isCompanyDirect
+                                ? 'bg-purple-100 text-purple-800 border border-purple-200'
+                                : 'bg-blue-100 text-blue-800'
+                          }`}
+                        >
+                          {SETTLEMENT_TYPE_LABELS[ex.settlementType]}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startEditExpense(ex)}
+                          className="p-1.5 text-slate-500 hover:text-blue-700 rounded-lg active:bg-slate-100"
+                          title="수정"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onChangeBundle({
+                              ...bundle,
+                              expenses: bundle.expenses.filter((x) => x.id !== ex.id),
+                            })
+                          }
+                          className="p-1.5 text-slate-500 hover:text-red-600 rounded-lg active:bg-slate-100"
+                          title="삭제"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-slate-900 leading-snug">
+                          <span className="text-slate-500 font-semibold mr-1">
+                            [{EXPENSE_CATEGORY_LABELS[ex.category]}]
+                          </span>
+                          {ex.merchant}
+                        </div>
+                        {(ex.purpose || ex.attendees) && (
+                          <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">
+                            {ex.purpose} {ex.attendees && `· 참석: ${ex.attendees}`}
+                          </div>
+                        )}
+                      </div>
+                      <div className="text-right shrink-0">
+                        {ex.currency !== 'KRW' ? (
+                          <>
+                            <div className={`text-sm font-extrabold ${isCompanyDirect ? 'text-purple-800' : 'text-blue-900'}`}>
+                              {formatCurrency(ex.amountOriginal, ex.currency)}
+                            </div>
+                            <div className="text-[10px] text-slate-600">
+                              {ex.krwManualOverride
+                                ? `확정 ${formatKrw(ex.amountKrw)}`
+                                : `추정 ${formatKrw(ex.amountKrw)}`}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className={`text-sm font-extrabold ${isCompanyDirect ? 'text-purple-800' : 'text-slate-900'}`}>
+                              {formatKrw(ex.amountKrw)}
+                            </div>
+                            {isCompanyDirect && (
+                              <span className="inline-block text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-medium">
+                                정산 제외
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="text-slate-500 truncate">
+                        {memberName(ex.tripMemberId)}
+                        {ex.cardLabel ? ` · ${ex.cardLabel}` : ''}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {ex.receiptFileId ? (
+                          <button
+                            type="button"
+                            onClick={() => onPreviewFile(ex.receiptFileId!)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold"
+                          >
+                            <Paperclip className="w-3 h-3" /> 영수증 보기
+                          </button>
+                        ) : isCompanyDirect || ex.receiptStatus === 'not_required' ? (
+                          <span className="text-slate-400 font-medium">증빙 불필요</span>
+                        ) : (
+                          <span className="inline-flex items-center gap-0.5 text-amber-700 font-semibold">
+                            <AlertCircle className="w-3 h-3" /> 미첨부
+                          </span>
+                        )}
+                        <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-semibold cursor-pointer active:bg-slate-100">
+                          <Camera className="w-3 h-3" /> {ex.receiptFileId ? '교체' : '촬영'}
+                          <input
+                            type="file"
+                            accept="image/*,application/pdf"
+                            capture="environment"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void handleAttachReceiptToRow(ex.id, f);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* 데스크톱 실비 내역 테이블 */}
+          <div className="hidden md:block bg-white rounded-xl border border-slate-200 overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                 <tr>

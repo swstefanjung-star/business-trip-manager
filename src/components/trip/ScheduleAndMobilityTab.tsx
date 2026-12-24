@@ -350,7 +350,7 @@ export const ScheduleAndMobilityTab: React.FC<Props> = ({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-nowrap sm:flex-wrap gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar max-w-full">
           {[
             { id: 'guide', label: '지도·날씨·현지정보', icon: Globe },
             { id: 'timeline', label: `시간대별 일정 (${bundle.schedules.length})`, icon: Clock },
@@ -362,7 +362,7 @@ export const ScheduleAndMobilityTab: React.FC<Props> = ({
               <button
                 key={t.id}
                 onClick={() => setSub(t.id as typeof sub)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 ${
                   sub === t.id
                     ? 'bg-blue-700 text-white'
                     : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'

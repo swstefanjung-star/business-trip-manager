@@ -47,8 +47,68 @@ export function getSupabaseClient(): SupabaseClient | null {
   if (cachedClient) return cachedClient;
   const cfg = getSupabaseConfig();
   if (!cfg.url || !cfg.anonKey) return null;
-  cachedClient = createClient(cfg.url, cfg.anonKey);
+  cachedClient = createClient(cfg.url, cfg.anonKey, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+      flowType: 'pkce',
+    },
+  });
   return cachedClient;
+}
+
+export function getAppRedirectUrl(): string {
+  if (typeof window === 'undefined') return '';
+  return `${window.location.origin}${window.location.pathname}`;
+}
+
+export async function signInWithGoogle(): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, error: 'Supabase 프로젝트 연결 정보가 설정되지 않았습니다.' };
+  }
+  const { error } = await client.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: getAppRedirectUrl(),
+      queryParams: {
+        prompt: 'select_account',
+      },
+    },
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+export async function signInWithMagicLink(email: string): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, error: 'Supabase 프로젝트 연결 정보가 설정되지 않았습니다.' };
+  }
+  const { error } = await client.auth.signInWithOtp({
+    email: email.trim(),
+    options: {
+      emailRedirectTo: getAppRedirectUrl(),
+    },
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+export async function checkGoogleOAuthEnabled(): Promise<boolean> {
+  const cfg = getSupabaseConfig();
+  if (!cfg.url || !cfg.anonKey) return false;
+  try {
+    const res = await fetch(`${cfg.url.replace(/\/+$/, '')}/auth/v1/settings`, {
+      headers: { apikey: cfg.anonKey },
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { external?: { google?: boolean } };
+    return Boolean(data.external?.google);
+  } catch {
+    return false;
+  }
 }
 
 /**

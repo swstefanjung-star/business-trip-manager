@@ -25,6 +25,8 @@ interface Props {
   bundles: TripBundle[];
   selectedTripId: string | null;
   usage: StorageUsageStats;
+  signedInEmail?: string;
+  onGoLogin?: () => void;
   onSelectTrip: (tripId: string) => void;
   onCreateTrip: (payload: {
     title: string;
@@ -55,6 +57,8 @@ export const TripSidebarList: React.FC<Props> = ({
   bundles,
   selectedTripId,
   usage,
+  signedInEmail,
+  onGoLogin,
   onSelectTrip,
   onCreateTrip,
   onDeleteTrip,
@@ -109,21 +113,40 @@ export const TripSidebarList: React.FC<Props> = ({
 
   return (
     <aside className="w-full lg:w-[320px] xl:w-[340px] shrink-0 flex flex-col gap-3 no-print">
+      {/* 미로그인 시 원탭 간편 로그인 유도 (모바일·PC 공용) */}
+      {!signedInEmail && onGoLogin && (
+        <button
+          type="button"
+          onClick={onGoLogin}
+          className="w-full text-left bg-gradient-to-r from-blue-700 to-indigo-700 text-white rounded-xl p-3.5 shadow-sm flex items-center justify-between gap-2 active:scale-[0.99] transition"
+        >
+          <div className="min-w-0">
+            <div className="text-xs font-extrabold">클라우드 자동 동기화 로그인</div>
+            <div className="text-[11px] text-blue-100 mt-0.5 truncate">
+              Google · Gmail 1클릭 로그인 (1회 후 자동 유지)
+            </div>
+          </div>
+          <span className="shrink-0 px-2.5 py-1 rounded-lg bg-white text-blue-800 text-[11px] font-extrabold">
+            로그인 →
+          </span>
+        </button>
+      )}
+
       {/* 상단 액션 헤더 */}
-      <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5 shadow-xs">
+      <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-3.5 space-y-2.5 shadow-xs">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-extrabold text-slate-900">출장 목록 ({bundles.length})</h2>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5">
             <button
               onClick={onOpenQuickIntake}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 active:scale-[0.98]"
               title="Gmail 접수 메일로 출장 임의생성 또는 기존 출장에 반영"
             >
               <Mail className="w-3 h-3" /> Gmail접수
             </button>
             <button
               onClick={() => setShowNew(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-blue-700 text-white hover:bg-blue-800"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-blue-700 text-white hover:bg-blue-800 active:scale-[0.98]"
             >
               <Plus className="w-3 h-3" /> 새출장
             </button>
@@ -141,7 +164,7 @@ export const TripSidebarList: React.FC<Props> = ({
             <button
               key={f.id}
               onClick={() => setFilter(f.id as typeof filter)}
-              className={`py-1 rounded-md font-semibold transition ${
+              className={`py-1.5 sm:py-1 rounded-md font-semibold transition ${
                 filter === f.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
@@ -150,8 +173,12 @@ export const TripSidebarList: React.FC<Props> = ({
           ))}
         </div>
 
-        {/* 무료 용량 미니 게이지 */}
-        <div className="pt-2 border-t border-slate-100 text-[11px] space-y-1">
+        {/* 무료 용량 미니 게이지 (모바일에서는 70% 이상 경고 시에만 표시해 화면 공간 절약) */}
+        <div
+          className={`pt-2 border-t border-slate-100 text-[11px] space-y-1 ${
+            storagePercent >= 70 || dbPercent >= 70 ? 'block' : 'hidden sm:block'
+          }`}
+        >
           <div className="flex items-center justify-between text-slate-500">
             <span className="inline-flex items-center gap-1 font-medium">
               <HardDrive className="w-3 h-3 text-blue-600" /> 무료 용량 (0원)
@@ -182,14 +209,16 @@ export const TripSidebarList: React.FC<Props> = ({
           <div className="bg-white rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">
             등록된 출장이 없습니다.
             <br />
-            상단 [새 출장]으로 추가하세요.
+            상단 [새출장] 또는 [Gmail접수]로 추가하세요.
           </div>
         ) : (
           filtered.map((b) => {
             const active = selectedTripId === b.trip.id;
             const { days, nights } = calcTripDaysNights(b.trip.startDate, b.trip.endDate);
             const totalKrw =
-              b.expenses.reduce((s, e) => s + e.amountKrw, 0) +
+              b.expenses
+                .filter((e) => e.settlementType !== 'company_direct')
+                .reduce((s, e) => s + e.amountKrw, 0) +
               b.allowances.reduce((s, a) => s + a.totalKrw, 0);
             const leader = b.members.find((m) => m.role === 'leader') || b.members[0];
             const comp = evaluateTripCompleteness(b);
@@ -198,7 +227,7 @@ export const TripSidebarList: React.FC<Props> = ({
               <div
                 key={b.trip.id}
                 onClick={() => onSelectTrip(b.trip.id)}
-                className={`rounded-xl border p-3.5 cursor-pointer transition space-y-2 ${
+                className={`rounded-xl border p-3.5 cursor-pointer transition active:scale-[0.99] space-y-2 ${
                   active
                     ? 'bg-blue-50/70 border-blue-600 ring-2 ring-blue-100 shadow-sm'
                     : 'bg-white border-slate-200 hover:border-blue-300 hover:shadow-xs'

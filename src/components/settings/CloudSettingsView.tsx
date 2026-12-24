@@ -7,6 +7,7 @@ import {
   CloudDownload,
   CloudOff,
   CloudUpload,
+  Copy,
   ExternalLink,
   KeyRound,
   Lock,
@@ -14,12 +15,16 @@ import {
   LogOut,
   Mail,
   ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import {
+  checkGoogleOAuthEnabled,
   clearSupabaseConfig,
   getSupabaseClient,
   getSupabaseConfig,
   saveSupabaseConfig,
+  signInWithGoogle,
+  signInWithMagicLink,
 } from '../../services/storage/supabaseClient';
 import { pullAllFromSupabase, pushAllLocalToSupabase } from '../../services/storage/supabaseSync';
 import { buildGmailInboxUrl, getCollectionEmail, saveCollectionEmail } from '../../utils/emailParser';
@@ -43,6 +48,9 @@ export const CloudSettingsView: React.FC<Props> = ({ onSynced }) => {
   const [signedInEmail, setSignedInEmail] = useState<string>('');
   const [collectionEmail, setCollectionEmail] = useState(getCollectionEmail());
   const [emailSavedMsg, setEmailSavedMsg] = useState('');
+  const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
+  const [showGoogleGuide, setShowGoogleGuide] = useState(false);
+  const [copiedCb, setCopiedCb] = useState(false);
 
   const refreshAuth = async () => {
     const client = getSupabaseClient();
@@ -56,6 +64,7 @@ export const CloudSettingsView: React.FC<Props> = ({ onSynced }) => {
 
   useEffect(() => {
     void refreshAuth();
+    void checkGoogleOAuthEnabled().then((ok) => setGoogleEnabled(ok));
   }, []);
 
   const handleSave = (e: React.FormEvent) => {
@@ -108,6 +117,51 @@ export const CloudSettingsView: React.FC<Props> = ({ onSynced }) => {
     } else {
       setStatusMsg('가입 요청 완료! 메일함에서 인증 링크를 1회 누른 뒤 [로그인]을 눌러 주세요.');
       void refreshAuth();
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setStatusMsg('');
+    if (googleEnabled === false) {
+      setShowGoogleGuide(true);
+      setStatusMsg(
+        'Supabase 프로젝트에서 Google 로그인을 1회 켜야 합니다. 아래 안내대로 설정하거나, 지금 바로 [Gmail 1클릭 로그인 링크]를 사용하세요.'
+      );
+      return;
+    }
+    setSyncing(true);
+    try {
+      const res = await signInWithGoogle();
+      if (!res.ok) {
+        if (res.error?.toLowerCase().includes('provider') || res.error?.toLowerCase().includes('unsupported')) {
+          setShowGoogleGuide(true);
+        }
+        setStatusMsg(`Google 로그인 실패: ${res.error}`);
+      }
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleMagicLinkLogin = async () => {
+    const target = (email || collectionEmail).trim();
+    if (!target) {
+      setStatusMsg('로그인 링크를 받을 이메일 주소를 입력해 주세요.');
+      return;
+    }
+    setSyncing(true);
+    setStatusMsg('');
+    try {
+      const res = await signInWithMagicLink(target);
+      if (!res.ok) {
+        setStatusMsg(`로그인 링크 발송 실패: ${res.error}`);
+      } else {
+        setStatusMsg(
+          `✅ ${target} 메일함으로 [1클릭 로그인 링크]를 보냈습니다! 메일에서 버튼을 누르면 비밀번호 없이 자동 로그인·유지됩니다.`
+        );
+      }
+    } finally {
+      setSyncing(false);
     }
   };
 
@@ -246,31 +300,123 @@ export const CloudSettingsView: React.FC<Props> = ({ onSynced }) => {
             </form>
           </div>
         ) : (
-          <div className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+          <div className="space-y-3.5">
+            {/* 1) Google 원클릭 로그인 + 비밀번호 없는 Gmail 1클릭 로그인 */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => void handleGoogleLogin()}
+                disabled={syncing}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs font-bold shadow-xs hover:bg-slate-50 active:scale-[0.99] transition disabled:opacity-50"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                  />
+                </svg>
+                Google 계정으로 간편 로그인
+                {googleEnabled === false && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
+                    설정 필요
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleMagicLinkLogin()}
+                disabled={syncing}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-bold shadow-xs hover:bg-emerald-800 active:scale-[0.99] transition disabled:opacity-50"
+              >
+                <Sparkles className="w-4 h-4 shrink-0" />
+                비밀번호 없이 Gmail 로그인 링크 받기
+              </button>
+            </div>
+
+            {showGoogleGuide && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-950 space-y-2">
+                <div className="font-bold">Google 1초 로그인 활성화 (최초 1회만 설정)</div>
+                <ol className="list-decimal list-inside space-y-1 text-[11px] text-amber-900">
+                  <li>Google Cloud Console → API 및 서비스 → OAuth 클라이언트 ID(웹 앱) 생성</li>
+                  <li>
+                    승인된 리디렉션 URI에 아래 주소 등록:
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <code className="flex-1 bg-white border border-amber-300 rounded px-2 py-1 font-mono text-[10px] break-all">
+                        {url ? `${url.replace(/\/+$/, '')}/auth/v1/callback` : 'https://<PROJECT_REF>.supabase.co/auth/v1/callback'}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cb = url ? `${url.replace(/\/+$/, '')}/auth/v1/callback` : '';
+                          if (cb) {
+                            void navigator.clipboard.writeText(cb);
+                            setCopiedCb(true);
+                            setTimeout(() => setCopiedCb(false), 2000);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white border border-amber-300 font-bold hover:bg-amber-100 shrink-0"
+                      >
+                        <Copy className="w-3 h-3" /> {copiedCb ? '복사됨' : '복사'}
+                      </button>
+                    </div>
+                  </li>
+                  <li>Supabase Dashboard → Authentication → Providers → Google 켜고 Client ID/Secret 저장</li>
+                </ol>
+                <div className="text-[11px] text-emerald-900 font-semibold">
+                  💡 지금 당장 비밀번호 없이 로그인하려면 위의 <strong>[Gmail 로그인 링크 받기]</strong>를 누르세요! 한 번 누르면 이후 자동 로그인이 유지됩니다.
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 text-[11px] text-slate-400">
+              <div className="h-px bg-slate-200 flex-1" />
+              <span>또는 이메일 · 비밀번호 로그인 (1회 로그인 후 자동 유지)</span>
+              <div className="h-px bg-slate-200 flex-1" />
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSignIn('login');
+              }}
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs"
+            >
               <input
                 type="email"
+                name="email"
+                autoComplete="email"
                 placeholder="이메일"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="px-3 py-2 border border-slate-300 rounded-lg"
+                className="px-3 py-2.5 border border-slate-300 rounded-lg"
               />
               <input
                 type="password"
+                name="password"
+                autoComplete="current-password"
                 placeholder="비밀번호 (6자 이상)"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleSignIn('login');
-                }}
-                className="px-3 py-2 border border-slate-300 rounded-lg"
+                className="px-3 py-2.5 border border-slate-300 rounded-lg"
               />
               <div className="flex gap-2">
                 <button
-                  type="button"
-                  onClick={() => void handleSignIn('login')}
+                  type="submit"
                   disabled={syncing}
-                  className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 font-bold rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
+                  className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2.5 font-bold rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
                 >
                   <LogIn className="w-3.5 h-3.5" /> 로그인
                 </button>
@@ -278,12 +424,12 @@ export const CloudSettingsView: React.FC<Props> = ({ onSynced }) => {
                   type="button"
                   onClick={() => void handleSignIn('signup')}
                   disabled={syncing}
-                  className="px-3 py-2 font-medium rounded-lg border border-slate-300 hover:bg-slate-50"
+                  className="px-3 py-2.5 font-medium rounded-lg border border-slate-300 hover:bg-slate-50"
                 >
                   가입
                 </button>
               </div>
-            </div>
+            </form>
             {statusMsg && (
               <div className="text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
                 {statusMsg}

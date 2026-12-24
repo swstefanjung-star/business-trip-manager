@@ -492,7 +492,7 @@ export const PreTripTab: React.FC<Props> = ({
     <div className="space-y-4">
       {/* 서브 탭 + 출장 기본정보 수정 토글 */}
       <div className="flex flex-wrap items-center justify-between gap-2 no-print">
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-nowrap sm:flex-wrap gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar max-w-full">
           {[
             { id: 'application', label: '출장신청서', icon: FileText, group: 'application' },
             { id: 'members', label: `출장자/인원 (${bundle.members.length}명)`, icon: Users, group: 'application' },
@@ -507,7 +507,7 @@ export const PreTripTab: React.FC<Props> = ({
               <button
                 key={t.id}
                 onClick={() => setSub(t.id as typeof sub)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition ${
                   sub === t.id
                     ? 'bg-blue-700 text-white shadow-xs'
                     : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
