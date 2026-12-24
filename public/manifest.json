@@ -1,0 +1,10 @@
+{
+  "name": "TripFlow 출장관리앱",
+  "short_name": "TripFlow",
+  "description": "출장 전·중·후 업무 절차별 문서·일정·회의록·경비정산·PC 아카이브 관리",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#1e3a8a",
+  "lang": "ko"
+}

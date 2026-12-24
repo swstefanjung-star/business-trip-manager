@@ -1,0 +1,22 @@
+appId: com.tripflow.business-trip-manager
+productName: TripFlow
+directories:
+  output: release
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  signAndEditExecutable: false
+nsis:
+  oneClick: true
+  perMachine: false
+  allowToChangeInstallationDirectory: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: TripFlow 출장관리앱
+  uninstallDisplayName: TripFlow 출장관리앱
