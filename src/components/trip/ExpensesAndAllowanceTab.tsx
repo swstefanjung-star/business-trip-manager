@@ -75,10 +75,22 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
     if (forcedSub) setSub(forcedSub);
   }, [forcedSub]);
   const [memberFilter, setMemberFilter] = useState<string>('all');
-  const [printMode, setPrintMode] = useState<'corp' | 'personal' | 'all'>('personal');
-  const [gridCols, setGridCols] = useState<2 | 4>(4);
+  const [printMode, setPrintMode] = useState<'corp' | 'personal' | 'all' | 'receipts'>('all');
+  const [gridCols, setGridCols] = useState<2 | 4 | 6>(4);
+  const [receiptPageMode, setReceiptPageMode] = useState<'continuous' | 'by_date'>('by_date');
+  const [receiptOnlyAttached, setReceiptOnlyAttached] = useState(false);
   const [rateMsg, setRateMsg] = useState('');
   const [receiptUrls, setReceiptUrls] = useState<Record<string, string>>({});
+
+  const isOverseasTrip = bundle.trip.regionGrade !== 'domestic';
+  const localCurrency =
+    isOverseasTrip && bundle.trip.defaultCurrency && bundle.trip.defaultCurrency !== 'KRW'
+      ? bundle.trip.defaultCurrency
+      : isOverseasTrip
+        ? 'USD'
+        : 'KRW';
+  const localExchangeRate =
+    localCurrency === 'KRW' ? 1 : bundle.trip.defaultExchangeRate > 1 ? bundle.trip.defaultExchangeRate : DEFAULT_USD_RATE_KRW;
 
   // 국내 자차 마일리지 계산기 (QHSEI-030 첨부 2)
   const [showMileageCalc, setShowMileageCalc] = useState(false);
@@ -96,9 +108,9 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
     tripMemberId: bundle.members[0]?.id || '',
     category: 'meal' as ExpenseCategory,
     merchant: '',
-    currency: bundle.trip.defaultCurrency || 'KRW',
+    currency: localCurrency,
     amountOriginal: 0,
-    exchangeRate: bundle.trip.defaultExchangeRate || 1,
+    exchangeRate: localExchangeRate,
     krwManualOverride: false,
     manualAmountKrw: 0,
     cardLabel: '',
@@ -131,8 +143,22 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
     };
   }, [sub, bundle.expenses, bundle.trip.updatedAt]);
 
-  const corpExpenses = bundle.expenses.filter((e) => e.settlementType === 'corporate_card');
-  const personalExpenses = bundle.expenses.filter((e) => e.settlementType !== 'corporate_card');
+  const sortedAllExpenses = [...bundle.expenses].sort((a, b) => a.date.localeCompare(b.date));
+  const corpExpenses = sortedAllExpenses.filter((e) => e.settlementType === 'corporate_card');
+  const personalExpenses = sortedAllExpenses.filter((e) => e.settlementType !== 'corporate_card');
+
+  const formatCurrencyBreakdown = (items: ExpenseItem[]): string => {
+    if (items.length === 0) return '';
+    const map = new Map<string, number>();
+    for (const ex of items) {
+      const cur = ex.currency || 'KRW';
+      const amt = cur === 'KRW' ? ex.amountKrw : ex.amountOriginal;
+      map.set(cur, (map.get(cur) || 0) + amt);
+    }
+    return Array.from(map.entries())
+      .map(([cur, amt]) => formatCurrency(amt, cur))
+      .join(' + ');
+  };
 
   const corpTotal = corpExpenses.reduce((s, e) => s + e.amountKrw, 0);
   const personalTotal = personalExpenses.reduce((s, e) => s + e.amountKrw, 0);
@@ -355,6 +381,31 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
     setShowMileageCalc(false);
   };
 
+  const handleBulkApplyLocalRate = async () => {
+    if (!isOverseasTrip || localCurrency === 'KRW') return;
+    setRateMsg(`${localCurrency} 최신 환율 조회 중...`);
+    const res = await fetchFreeExchangeRateToKrw(localCurrency);
+    if (!res) {
+      setRateMsg('환율 조회 실패 — 각 항목에서 환율을 직접 입력해 주세요.');
+      return;
+    }
+    const nextExpenses = bundle.expenses.map((ex) => {
+      if (ex.currency !== localCurrency || ex.krwManualOverride) return ex;
+      return {
+        ...ex,
+        exchangeRate: res.rate,
+        amountKrw: Math.round((ex.amountOriginal || 0) * res.rate),
+      };
+    });
+    await onChangeBundle({
+      ...bundle,
+      trip: { ...bundle.trip, defaultExchangeRate: res.rate },
+      expenses: nextExpenses,
+    });
+    setForm((prev) => (prev.currency === localCurrency ? { ...prev, exchangeRate: res.rate } : prev));
+    setRateMsg(`${localCurrency} 환율 ${res.rate}원 (${res.date}, ECB)을 현지 영수증 추정액에 일괄 반영했습니다.`);
+  };
+
   const resetForm = () => {
     setEditingExpId(null);
     setForm({
@@ -363,12 +414,12 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
       tripMemberId: bundle.members[0]?.id || '',
       category: 'meal',
       merchant: '',
-      currency: bundle.trip.defaultCurrency || 'KRW',
+      currency: localCurrency,
       amountOriginal: 0,
-      exchangeRate: bundle.trip.defaultExchangeRate || 1,
+      exchangeRate: localExchangeRate,
       krwManualOverride: false,
       manualAmountKrw: 0,
-      cardLabel: '법인 #4821',
+      cardLabel: '',
       approvalNo: '',
       attendees: '',
       purpose: '',
@@ -509,7 +560,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
     await onChangeBundle({ ...bundle, trip: nextTrip });
   };
 
-  const displayedExpenses = (sub === 'corp' ? corpExpenses : sub === 'personal' ? personalExpenses : bundle.expenses).filter(
+  const displayedExpenses = (sub === 'corp' ? corpExpenses : sub === 'personal' ? personalExpenses : sortedAllExpenses).filter(
     (e) => memberFilter === 'all' || e.tripMemberId === memberFilter
   );
 
@@ -523,6 +574,9 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
     ? form.manualAmountKrw
     : Math.round((form.amountOriginal || 0) * (form.exchangeRate || 1));
 
+  const corpCurrencySummary = formatCurrencyBreakdown(corpExpenses);
+  const personalCurrencySummary = formatCurrencyBreakdown(personalExpenses);
+
   return (
     <div className="space-y-4">
       {/* 상단 요약 카드 5종 */}
@@ -532,6 +586,11 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
             <CreditCard className="w-3.5 h-3.5 text-slate-600" /> 법인카드 정산분
           </div>
           <div className="text-lg font-bold text-slate-900 mt-1">{formatKrw(corpTotal)}</div>
+          {corpCurrencySummary && isOverseasTrip && (
+            <div className="text-[10px] font-semibold text-blue-800 mt-0.5 truncate" title={corpCurrencySummary}>
+              원통화: {corpCurrencySummary}
+            </div>
+          )}
           <div className="text-[11px] text-slate-500 mt-0.5">
             {corpExpenses.length}건 ·{' '}
             <span className={corpMissingReceipts > 0 ? 'text-amber-700 font-semibold' : 'text-emerald-700'}>
@@ -544,6 +603,11 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
             <Wallet className="w-3.5 h-3.5" /> 개인카드·현금 실비
           </div>
           <div className="text-lg font-bold text-blue-900 mt-1">{formatKrw(personalTotal)}</div>
+          {personalCurrencySummary && isOverseasTrip && (
+            <div className="text-[10px] font-semibold text-blue-700 mt-0.5 truncate" title={personalCurrencySummary}>
+              원통화: {personalCurrencySummary}
+            </div>
+          )}
           <div className="text-[11px] text-slate-500 mt-0.5">
             {personalExpenses.length}건 ·{' '}
             <span className={personalMissingReceipts > 0 ? 'text-amber-700 font-semibold' : 'text-emerald-700'}>
@@ -832,6 +896,61 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
               </div>
             </div>
 
+            {isOverseasTrip && (
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-sky-50/70 border border-sky-200 rounded-lg px-3 py-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold text-sky-950 mr-1">결제 통화 빠른 전환:</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        currency: localCurrency,
+                        exchangeRate: localExchangeRate,
+                      }))
+                    }
+                    className={`px-2.5 py-1 rounded-md font-bold transition ${
+                      form.currency !== 'KRW'
+                        ? 'bg-blue-700 text-white'
+                        : 'bg-white border border-sky-300 text-sky-900 hover:bg-sky-100'
+                    }`}
+                  >
+                    현지 영수증 ({localCurrency} · 환율 {localExchangeRate}원)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        currency: 'KRW',
+                        exchangeRate: 1,
+                      }))
+                    }
+                    className={`px-2.5 py-1 rounded-md font-bold transition ${
+                      form.currency === 'KRW'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    국내 결제 · 탑승 전/귀국 후 (KRW 한화)
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleBulkApplyLocalRate()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-sky-300 text-sky-900 font-semibold hover:bg-sky-100"
+                >
+                  <RefreshCw className="w-3 h-3" /> {localCurrency} 최신 환율 일괄 반영
+                </button>
+                {(form.date === bundle.trip.startDate || form.date === bundle.trip.endDate) && (
+                  <div className="w-full text-[11px] text-sky-900">
+                    ※ 출국·귀국일 안내: 공항 이동·탑승 전 한국에서 사용한 비용은 <strong>[국내 결제 (KRW 한화)]</strong>를,
+                    현지 영수증은 <strong>[현지 영수증 ({localCurrency})]</strong>을 선택하면 환율 기반 원화 추정액이 함께 표기됩니다.
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
               <select
                 value={form.settlementType}
@@ -886,10 +1005,10 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                     setForm({
                       ...form,
                       currency: e.target.value,
-                      exchangeRate: e.target.value === 'KRW' ? 1 : bundle.trip.defaultExchangeRate,
+                      exchangeRate: e.target.value === 'KRW' ? 1 : localExchangeRate,
                     })
                   }
-                  className="px-2 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  className="px-2 py-1.5 border border-slate-300 rounded-lg bg-white font-semibold"
                 >
                   <option value="KRW">KRW</option>
                   <option value="USD">USD</option>
@@ -904,7 +1023,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                   type="number"
                   step="0.01"
                   required
-                  placeholder="결제 금액"
+                  placeholder={form.currency === 'KRW' ? '결제 금액 (원)' : `현지 금액 (${form.currency})`}
                   value={form.amountOriginal || ''}
                   onChange={(e) => setForm({ ...form, amountOriginal: Number(e.target.value) || 0 })}
                   className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg"
@@ -953,7 +1072,9 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                     className="w-full px-1.5 py-0.5 border border-blue-400 rounded bg-white font-bold text-right"
                   />
                 ) : (
-                  <span className="font-bold text-slate-800 ml-auto">{formatKrw(previewKrw)}</span>
+                  <span className="font-bold text-slate-800 ml-auto text-[11px]">
+                    {form.currency !== 'KRW' ? `추정 ${formatKrw(previewKrw)}` : formatKrw(previewKrw)}
+                  </span>
                 )}
               </div>
             </div>
@@ -1017,7 +1138,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                   <th className="px-3 py-2.5">정산 구분</th>
                   <th className="px-3 py-2.5">분류 / 가맹점</th>
                   <th className="px-3 py-2.5">지출자</th>
-                  <th className="px-3 py-2.5 text-right">결제액 / KRW</th>
+                  <th className="px-3 py-2.5 text-right">결제액 (현지통화 / 추정 KRW)</th>
                   <th className="px-3 py-2.5">상태</th>
                   <th className="px-3 py-2.5">영수증 증빙</th>
                   <th className="px-3 py-2.5 text-right">관리</th>
@@ -1026,7 +1147,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
               <tbody className="divide-y divide-slate-100">
                 {displayedExpenses.map((ex) => (
                   <tr key={ex.id} className={editingExpId === ex.id ? 'bg-blue-50/70' : 'hover:bg-slate-50'}>
-                    <td className="px-3 py-2.5 whitespace-nowrap">{ex.date}</td>
+                    <td className="px-3 py-2.5 whitespace-nowrap font-mono">{ex.date}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
                       <span
                         className={`px-2 py-0.5 rounded-full font-semibold ${
@@ -1049,16 +1170,30 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">{memberName(ex.tripMemberId)}</td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                      <div className="font-bold text-slate-900">
-                        {formatKrw(ex.amountKrw)}
-                        {ex.krwManualOverride && (
-                          <span className="ml-1 text-[10px] text-blue-700 font-normal">(확정)</span>
-                        )}
-                      </div>
-                      {ex.currency !== 'KRW' && (
-                        <div className="text-[10px] text-slate-500">
-                          {formatCurrency(ex.amountOriginal, ex.currency)} (×{ex.exchangeRate})
-                        </div>
+                      {ex.currency !== 'KRW' ? (
+                        <>
+                          <div className="font-extrabold text-blue-900">
+                            {formatCurrency(ex.amountOriginal, ex.currency)}
+                          </div>
+                          <div className="text-[10px] text-slate-600">
+                            {ex.krwManualOverride ? (
+                              <span className="text-blue-700 font-semibold">확정 {formatKrw(ex.amountKrw)}</span>
+                            ) : (
+                              <span>
+                                추정 {formatKrw(ex.amountKrw)} (×{ex.exchangeRate})
+                              </span>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="font-bold text-slate-900">{formatKrw(ex.amountKrw)}</div>
+                          {isOverseasTrip && (
+                            <span className="inline-block text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
+                              국내 KRW
+                            </span>
+                          )}
+                        </>
                       )}
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
@@ -1678,109 +1813,137 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
       {/* 6. A4 증빙서류 출력 (법인카드 / 개인+제수당 / 통합 · AD-023 기준 반영) */}
       {sub === 'print' && (
         <div className="space-y-4">
-          <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 no-print">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-bold text-slate-700">출력 양식:</span>
-              {[
-                { id: 'corp', label: '① 법인카드 정산서 + 영수증 철' },
-                { id: 'personal', label: '② 개인 실비·제수당 지급 신청서 + 영수증 철' },
-                { id: 'all', label: '③ 통합 출장 경비 정산서 (AD-023)' },
-              ].map((opt) => (
-                <button
-                  key={opt.id}
-                  onClick={() => setPrintMode(opt.id as typeof printMode)}
-                  className={`px-3 py-1.5 rounded-lg font-semibold ${
-                    printMode === opt.id ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 no-print">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-bold text-slate-700">출력 양식:</span>
+                {[
+                  { id: 'all', label: '① 통합 정산서 (AD-023) + 영수증' },
+                  { id: 'corp', label: '② 법인카드 정산서 + 영수증' },
+                  { id: 'personal', label: '③ 개인 실비·제수당 + 영수증' },
+                  { id: 'receipts', label: '④ 영수증 대지 전용 (날짜별 A4)' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    onClick={() => setPrintMode(opt.id as typeof printMode)}
+                    className={`px-3 py-1.5 rounded-lg font-semibold ${
+                      printMode === opt.id ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
+              >
+                <Printer className="w-4 h-4" />
+                A4 인쇄 / PDF 저장 (0원)
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100 text-xs">
+              <span className="font-bold text-slate-700">A4 영수증 배분:</span>
               <select
                 value={gridCols}
-                onChange={(e) => setGridCols(Number(e.target.value) as 2 | 4)}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white ml-2"
+                onChange={(e) => setGridCols(Number(e.target.value) as 2 | 4 | 6)}
+                className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-semibold"
               >
-                <option value={4}>영수증 대지: A4당 4장 (2×2)</option>
-                <option value={2}>영수증 대지: A4당 2장 (크게)</option>
+                <option value={4}>A4당 4장 (2×2 표준)</option>
+                <option value={2}>A4당 2장 (1×2 크게)</option>
+                <option value={6}>A4당 6장 (2×3 콤팩트)</option>
               </select>
+              <select
+                value={receiptPageMode}
+                onChange={(e) => setReceiptPageMode(e.target.value as 'continuous' | 'by_date')}
+                className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-semibold"
+              >
+                <option value="by_date">날짜별 A4 페이지 분리 (일자마다 새 장)</option>
+                <option value="continuous">날짜순 연속 배분 (빈공간 최소화)</option>
+              </select>
+              <label className="inline-flex items-center gap-1.5 text-slate-700 font-semibold cursor-pointer ml-1">
+                <input
+                  type="checkbox"
+                  checked={receiptOnlyAttached}
+                  onChange={(e) => setReceiptOnlyAttached(e.target.checked)}
+                  className="accent-blue-700"
+                />
+                사진 첨부된 영수증만 출력
+              </label>
             </div>
-            <button
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
-            >
-              <Printer className="w-4 h-4" />
-              A4 인쇄 / PDF 저장 (0원)
-            </button>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 p-6 print-container space-y-6 text-xs">
-            <div className="border-b-2 border-slate-900 pb-3 flex justify-between items-end">
-              <div>
-                <h2 className="text-xl font-extrabold text-slate-900">
-                  {printMode === 'corp'
-                    ? '출장 법인카드 사용내역 정산서'
-                    : printMode === 'personal'
-                      ? '출장 개인경비(실비) 및 제수당 지급 신청서'
-                      : '출 장 경 비 정 산 서 (AD-023)'}
-                </h2>
-                <p className="text-slate-600 mt-1">
-                  출장명: <strong>{bundle.trip.title}</strong> ({bundle.trip.startDate} ~ {bundle.trip.endDate}) · 인원 {bundle.members.length}명
-                </p>
-                {payoutMode === 'consolidated' && (printMode === 'personal' || printMode === 'all') && (
-                  <p className="text-emerald-900 font-bold mt-1">
-                    ■ 수령인 (대표 일괄 수령 후 배분): {repDisplayName}
-                    {settlementMeta.returnExchangeRateDate ? ` · 환율 기준일: ${settlementMeta.returnExchangeRateDate}` : ''}
-                  </p>
-                )}
-              </div>
-              <div className="text-right text-[11px] text-slate-500">
-                <div>출력일: {new Date().toISOString().slice(0, 10)}</div>
-                <div className="font-semibold text-slate-700">HI AIR KOREA · QHSEI-030</div>
-              </div>
-            </div>
+            {printMode !== 'receipts' && (
+              <>
+                <div className="border-b-2 border-slate-900 pb-3 flex justify-between items-end">
+                  <div>
+                    <h2 className="text-xl font-extrabold text-slate-900">
+                      {printMode === 'corp'
+                        ? '출장 법인카드 사용내역 정산서'
+                        : printMode === 'personal'
+                          ? '출장 개인경비(실비) 및 제수당 지급 신청서'
+                          : '출 장 경 비 정 산 서 (AD-023)'}
+                    </h2>
+                    <p className="text-slate-600 mt-1">
+                      출장명: <strong>{bundle.trip.title}</strong> ({bundle.trip.startDate} ~ {bundle.trip.endDate}) · 인원 {bundle.members.length}명
+                    </p>
+                    {payoutMode === 'consolidated' && (printMode === 'personal' || printMode === 'all') && (
+                      <p className="text-emerald-900 font-bold mt-1">
+                        ■ 수령인 (대표 일괄 수령 후 배분): {repDisplayName}
+                        {settlementMeta.returnExchangeRateDate ? ` · 환율 기준일: ${settlementMeta.returnExchangeRateDate}` : ''}
+                      </p>
+                    )}
+                  </div>
+                  <div className="text-right text-[11px] text-slate-500">
+                    <div>출력일: {new Date().toISOString().slice(0, 10)}</div>
+                    <div className="font-semibold text-slate-700">HI AIR KOREA · QHSEI-030</div>
+                  </div>
+                </div>
 
-            {/* AD-023 요약 총괄표 (①경비정산 총액 / ②법인카드 / ③가지급금 / ①-②-③ = 실 수령액) */}
-            <table className="w-full border-collapse border border-slate-300">
-              <thead className="bg-slate-100">
-                <tr>
-                  {printMode === 'all' && <th className="border border-slate-300 px-3 py-2 bg-slate-200">① 경비정산 총액</th>}
-                  {(printMode === 'corp' || printMode === 'all') && (
-                    <th className="border border-slate-300 px-3 py-2">② 법인카드 사용액</th>
-                  )}
-                  {(printMode === 'personal' || printMode === 'all') && (
-                    <>
-                      <th className="border border-slate-300 px-3 py-2">개인 실비(카드/현금)</th>
-                      <th className="border border-slate-300 px-3 py-2">직급별 제수당 합계</th>
-                      <th className="border border-slate-300 px-3 py-2">③ 가지급금 차감</th>
-                      <th className="border border-slate-300 px-3 py-2 bg-emerald-50">
-                        {payoutMode === 'consolidated' ? '①-②-③ 대표 일괄 수령액' : '①-②-③ 실 지급(수령)액'}
-                      </th>
-                    </>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="text-center font-bold text-sm">
-                <tr>
-                  {printMode === 'all' && (
-                    <td className="border border-slate-300 px-3 py-2 bg-slate-100">{formatKrw(grandTotal)}</td>
-                  )}
-                  {(printMode === 'corp' || printMode === 'all') && (
-                    <td className="border border-slate-300 px-3 py-2">{formatKrw(corpTotal)}</td>
-                  )}
-                  {(printMode === 'personal' || printMode === 'all') && (
-                    <>
-                      <td className="border border-slate-300 px-3 py-2">{formatKrw(personalTotal)}</td>
-                      <td className="border border-slate-300 px-3 py-2">{formatKrw(allowanceTotal)}</td>
-                      <td className="border border-slate-300 px-3 py-2">-{formatKrw(bundle.trip.advancePaymentKrw)}</td>
-                      <td className="border border-slate-300 px-3 py-2 bg-emerald-50 text-emerald-900">
-                        {formatKrw(netCompanyPayout)}
-                      </td>
-                    </>
-                  )}
-                </tr>
-              </tbody>
-            </table>
+                {/* AD-023 요약 총괄표 (①경비정산 총액 / ②법인카드 / ③가지급금 / ①-②-③ = 실 수령액) */}
+                <table className="w-full border-collapse border border-slate-300">
+                  <thead className="bg-slate-100">
+                    <tr>
+                      {printMode === 'all' && <th className="border border-slate-300 px-3 py-2 bg-slate-200">① 경비정산 총액</th>}
+                      {(printMode === 'corp' || printMode === 'all') && (
+                        <th className="border border-slate-300 px-3 py-2">② 법인카드 사용액</th>
+                      )}
+                      {(printMode === 'personal' || printMode === 'all') && (
+                        <>
+                          <th className="border border-slate-300 px-3 py-2">개인 실비(카드/현금)</th>
+                          <th className="border border-slate-300 px-3 py-2">직급별 제수당 합계</th>
+                          <th className="border border-slate-300 px-3 py-2">③ 가지급금 차감</th>
+                          <th className="border border-slate-300 px-3 py-2 bg-emerald-50">
+                            {payoutMode === 'consolidated' ? '①-②-③ 대표 일괄 수령액' : '①-②-③ 실 지급(수령)액'}
+                          </th>
+                        </>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="text-center font-bold text-sm">
+                    <tr>
+                      {printMode === 'all' && (
+                        <td className="border border-slate-300 px-3 py-2 bg-slate-100">{formatKrw(grandTotal)}</td>
+                      )}
+                      {(printMode === 'corp' || printMode === 'all') && (
+                        <td className="border border-slate-300 px-3 py-2">{formatKrw(corpTotal)}</td>
+                      )}
+                      {(printMode === 'personal' || printMode === 'all') && (
+                        <>
+                          <td className="border border-slate-300 px-3 py-2">{formatKrw(personalTotal)}</td>
+                          <td className="border border-slate-300 px-3 py-2">{formatKrw(allowanceTotal)}</td>
+                          <td className="border border-slate-300 px-3 py-2">-{formatKrw(bundle.trip.advancePaymentKrw)}</td>
+                          <td className="border border-slate-300 px-3 py-2 bg-emerald-50 text-emerald-900">
+                            {formatKrw(netCompanyPayout)}
+                          </td>
+                        </>
+                      )}
+                    </tr>
+                  </tbody>
+                </table>
+              </>
+            )}
 
             {/* 출장자별 지급/배분 요약 (개인/통합 모드) */}
             {(printMode === 'personal' || printMode === 'all') && perMemberPayouts.length > 0 && (
@@ -1987,9 +2150,9 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
               </div>
             )}
 
-            {/* 영수증 증빙 부착 대지 (A4 페이지 분할) */}
+            {/* 영수증 증빙 부착 대지 (날짜별 A4 자동 배분) */}
             {(() => {
-              const targetRows =
+              const rawRows =
                 printMode === 'corp'
                   ? corpExpenses.map((ex, i) => ({ ex, code: `법인-${String(i + 1).padStart(2, '0')}` }))
                   : printMode === 'personal'
@@ -1998,48 +2161,203 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                         ...corpExpenses.map((ex, i) => ({ ex, code: `법인-${String(i + 1).padStart(2, '0')}` })),
                         ...personalExpenses.map((ex, i) => ({ ex, code: `개인-${String(i + 1).padStart(2, '0')}` })),
                       ];
+
+              // 날짜 오름차순 정렬 + 선택 시 사진 첨부된 건만 필터
+              const targetRows = rawRows
+                .filter(({ ex }) => (!receiptOnlyAttached ? true : Boolean(ex.receiptFileId && receiptUrls[ex.receiptFileId])))
+                .sort((a, b) => a.ex.date.localeCompare(b.ex.date) || a.code.localeCompare(b.code));
+
+              interface ReceiptPage {
+                pageKey: string;
+                dateLabel: string;
+                subPageLabel: string;
+                rows: typeof targetRows;
+              }
+
+              const pages: ReceiptPage[] = [];
+              if (receiptPageMode === 'by_date') {
+                // 날짜별로 그룹화한 뒤 각 날짜 내에서 A4당 gridCols장씩 자동 배분
+                const byDateMap = new Map<string, typeof targetRows>();
+                for (const r of targetRows) {
+                  const key = r.ex.date || '날짜 미지정';
+                  const list = byDateMap.get(key) || [];
+                  list.push(r);
+                  byDateMap.set(key, list);
+                }
+                const uniqueDates = Array.from(byDateMap.keys()).sort();
+                uniqueDates.forEach((dateKey, dateIdx) => {
+                  const dayRows = byDateMap.get(dateKey) || [];
+                  const dayTotalPages = Math.max(1, Math.ceil(dayRows.length / gridCols));
+                  for (let p = 0; p < dayTotalPages; p++) {
+                    pages.push({
+                      pageKey: `${dateKey}-p${p + 1}`,
+                      dateLabel: `${dateKey} (${dateIdx + 1}일차 · ${dayRows.length}건)`,
+                      subPageLabel: dayTotalPages > 1 ? `일자 내 ${p + 1}/${dayTotalPages}` : '',
+                      rows: dayRows.slice(p * gridCols, (p + 1) * gridCols),
+                    });
+                  }
+                });
+              } else {
+                // 날짜순 연속 배분 (A4당 gridCols장씩 빈공간 최소화)
+                const totalP = Math.ceil(targetRows.length / gridCols);
+                for (let p = 0; p < totalP; p++) {
+                  const slice = targetRows.slice(p * gridCols, (p + 1) * gridCols);
+                  const firstDate = slice[0]?.ex.date || '';
+                  const lastDate = slice[slice.length - 1]?.ex.date || '';
+                  const dateRange =
+                    firstDate && lastDate && firstDate !== lastDate
+                      ? `${firstDate} ~ ${lastDate}`
+                      : firstDate || '날짜 미지정';
+                  pages.push({
+                    pageKey: `cont-p${p + 1}`,
+                    dateLabel: `날짜순 영수증 (${dateRange})`,
+                    subPageLabel: `${slice.length}건`,
+                    rows: slice,
+                  });
+                }
+              }
+
+              const gridClass =
+                gridCols === 2
+                  ? 'grid-cols-1 gap-4'
+                  : gridCols === 6
+                    ? 'grid-cols-2 gap-2.5'
+                    : 'grid-cols-2 gap-3.5';
+
+              const imgBoxClass =
+                gridCols === 2
+                  ? 'h-[340px]'
+                  : gridCols === 6
+                    ? 'h-[155px]'
+                    : 'h-[235px]';
+
+              const imgMaxClass =
+                gridCols === 2
+                  ? 'max-h-[330px]'
+                  : gridCols === 6
+                    ? 'max-h-[148px]'
+                    : 'max-h-[225px]';
+
+              if (pages.length === 0) {
+                return (
+                  <div className={printMode === 'receipts' ? 'py-10 text-center text-slate-500' : 'print-break-before py-10 text-center text-slate-500'}>
+                    출력할 영수증 항목이 없습니다. 경비를 등록하거나 영수증 사진을 첨부해 주세요.
+                  </div>
+                );
+              }
+
               return (
-                <div className="print-break-before space-y-3">
-                  <h3 className="text-base font-extrabold text-slate-900 border-b border-slate-800 pb-1">
-                    증빙 영수증 부착 대지 ({targetRows.length}건)
-                  </h3>
-                  <div className={`grid gap-4 ${gridCols === 4 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                    {targetRows.map(({ ex, code }) => {
-                      const imgUrl = ex.receiptFileId ? receiptUrls[ex.receiptFileId] : undefined;
-                      return (
-                        <div
-                          key={ex.id}
-                          className="border border-slate-300 rounded-lg p-2.5 flex flex-col justify-between print-avoid-break bg-white"
-                        >
-                          <div className="bg-slate-50 border border-dashed border-slate-200 rounded flex items-center justify-center min-h-[210px] max-h-[340px] overflow-hidden p-1">
-                            {imgUrl ? (
-                              <img src={imgUrl} alt={code} className="max-h-[320px] max-w-full object-contain" />
-                            ) : (
-                              <div className="text-center text-slate-400 text-[11px] p-4">
-                                {ex.receiptFileId ? 'PDF/문서 첨부됨 (별도 인쇄)' : '영수증 이미지 미첨부 (촬영/업로드 필요)'}
-                              </div>
-                            )}
+                <div className="space-y-6">
+                  {pages.map((page, pageIdx) => {
+                    const pageNeedsBreak = !(printMode === 'receipts' && pageIdx === 0);
+                    const pageCurrencyText = formatCurrencyBreakdown(page.rows.map((r) => r.ex));
+                    const pageKrwSum = page.rows.reduce((s, r) => s + r.ex.amountKrw, 0);
+
+                    return (
+                      <div
+                        key={page.pageKey}
+                        className={`receipt-a4-page border border-slate-200 rounded-xl p-4 bg-white space-y-3 ${
+                          pageNeedsBreak ? 'print-break-before' : ''
+                        }`}
+                      >
+                        {/* A4 각 페이지 상단 헤더 */}
+                        <div className="border-b-2 border-slate-800 pb-2 flex flex-wrap items-end justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-extrabold text-slate-900">
+                              증빙 영수증 부착 대지 — {page.dateLabel}
+                            </div>
+                            <div className="text-[11px] text-slate-600 mt-0.5">
+                              {bundle.trip.title} ({bundle.trip.startDate} ~ {bundle.trip.endDate})
+                              {pageCurrencyText ? ` · 이 페이지 원통화: ${pageCurrencyText}` : ''} · 추정 합계{' '}
+                              <strong>{formatKrw(pageKrwSum)}</strong>
+                            </div>
                           </div>
-                          <div className="mt-2 pt-2 border-t border-slate-200 text-[11px] space-y-0.5">
-                            <div className="flex justify-between font-bold text-slate-900">
-                              <span>
-                                [{code}] {ex.merchant}
-                              </span>
-                              <span>{formatKrw(ex.amountKrw)}</span>
-                            </div>
-                            <div className="text-slate-600">
-                              {ex.date} · {EXPENSE_CATEGORY_LABELS[ex.category]} · {SETTLEMENT_TYPE_LABELS[ex.settlementType]}
-                              {ex.cardLabel ? ` (${ex.cardLabel})` : ''}
-                            </div>
-                            <div className="text-slate-500">
-                              지출자: {memberName(ex.tripMemberId)} · 현지액: {formatCurrency(ex.amountOriginal, ex.currency)}
-                              {ex.purpose ? ` · ${ex.purpose}` : ''}
-                            </div>
+                          <div className="text-right text-[11px] font-bold text-slate-700">
+                            A4 Page {pageIdx + 1} / {pages.length}
+                            {page.subPageLabel && <span className="ml-1.5 text-slate-500 font-normal">({page.subPageLabel})</span>}
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
+
+                        {/* A4 영수증 카드 그리드 */}
+                        <div className={`grid ${gridClass}`}>
+                          {page.rows.map(({ ex, code }) => {
+                            const imgUrl = ex.receiptFileId ? receiptUrls[ex.receiptFileId] : undefined;
+                            const isForeign = ex.currency !== 'KRW';
+                            return (
+                              <div
+                                key={ex.id}
+                                className="border border-slate-300 rounded-lg p-2 flex flex-col justify-between print-avoid-break bg-white"
+                              >
+                                {/* 카드 최상단: 날짜 뱃지 + 증빙코드 + 현지/국내 태그 */}
+                                <div className="flex items-center justify-between gap-1 mb-1.5 text-[10px]">
+                                  <div className="flex items-center gap-1">
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white font-mono font-bold">
+                                      {ex.date}
+                                    </span>
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono font-bold">
+                                      {code}
+                                    </span>
+                                  </div>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded font-bold ${
+                                      isForeign
+                                        ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                                        : 'bg-slate-100 text-slate-700'
+                                    }`}
+                                  >
+                                    {isForeign ? `현지 ${ex.currency}` : '국내 KRW'}
+                                  </span>
+                                </div>
+
+                                {/* 영수증 이미지 */}
+                                <div
+                                  className={`bg-slate-50 border border-dashed border-slate-200 rounded flex items-center justify-center overflow-hidden p-1 ${imgBoxClass}`}
+                                >
+                                  {imgUrl ? (
+                                    <img src={imgUrl} alt={code} className={`${imgMaxClass} max-w-full object-contain`} />
+                                  ) : (
+                                    <div className="text-center text-slate-400 text-[11px] p-3">
+                                      {ex.receiptFileId ? 'PDF/문서 첨부됨 (별도 인쇄)' : '영수증 이미지 미첨부'}
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* 영수증 하단 요약: 현지통화 우선 + 환율 추정 원화 병기 */}
+                                <div className="mt-1.5 pt-1.5 border-t border-slate-200 text-[10.5px] space-y-0.5">
+                                  <div className="flex justify-between items-baseline gap-2 font-bold text-slate-900">
+                                    <span className="truncate">{ex.merchant}</span>
+                                    <span className={`shrink-0 ${isForeign ? 'text-blue-900' : 'text-slate-900'}`}>
+                                      {isForeign
+                                        ? formatCurrency(ex.amountOriginal, ex.currency)
+                                        : formatKrw(ex.amountKrw)}
+                                    </span>
+                                  </div>
+                                  {isForeign && (
+                                    <div className="flex justify-between text-[10px] text-slate-600">
+                                      <span>환율 ×{ex.exchangeRate}</span>
+                                      <span className="font-semibold">
+                                        {ex.krwManualOverride
+                                          ? `확정 ${formatKrw(ex.amountKrw)}`
+                                          : `추정 ${formatKrw(ex.amountKrw)}`}
+                                      </span>
+                                    </div>
+                                  )}
+                                  <div className="text-[10px] text-slate-600 truncate">
+                                    {EXPENSE_CATEGORY_LABELS[ex.category]} · {SETTLEMENT_TYPE_LABELS[ex.settlementType]}
+                                    {ex.cardLabel ? ` (${ex.cardLabel})` : ''}
+                                  </div>
+                                  <div className="text-[10px] text-slate-500 truncate">
+                                    지출자: {memberName(ex.tripMemberId)}
+                                    {ex.purpose ? ` · ${ex.purpose}` : ''}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               );
             })()}

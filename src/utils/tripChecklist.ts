@@ -23,6 +23,8 @@ export interface EvaluatedChecklistItem {
   target?: JumpTarget;
   /** 토글 시 trip의 기본 boolean 필드를 직접 바꿀 수 있는 연동 키 */
   tripBoolField?: 'corpSubmitted' | 'personalSubmitted' | 'paymentCompleted';
+  /** 토글 시 settlementMeta의 boolean 필드를 직접 바꿀 수 있는 연동 키 */
+  metaBoolField?: 'corpCardPickedUp';
 }
 
 export interface PhaseChecklistSummary {
@@ -284,7 +286,33 @@ export function evaluateTripChecklists(bundle: TripBundle): FullTripChecklistEva
     });
   }
 
-  // 1-9. 로밍/eSIM · 법인카드 · 가지급금(환전) 준비 (수동 체크 항목)
+  // 1-9. 법인카드 수령 (출장 전 본인 수령 후 체크)
+  {
+    const id = 'pre_corp_card_pickup';
+    const pickedUp = Boolean(meta.corpCardPickedUp);
+    const ev = pickedUp
+      ? `법인카드 수령 완료${meta.corpCardPickedUpDate ? ` (${meta.corpCardPickedUpDate})` : ''}`
+      : '';
+    const r = applyOverride(
+      id,
+      pickedUp,
+      false,
+      ev,
+      '출발 전 법인카드 수령 후 체크하세요 (경비 등록 시 반납 자동 완료)'
+    );
+    preItems.push({
+      id,
+      phase: 'pre',
+      label: '법인카드 수령',
+      description: '회사 법인카드 수령 확인 및 해외결제·한도 점검',
+      autoLinked: false,
+      autoCompleted: pickedUp,
+      ...r,
+      metaBoolField: 'corpCardPickedUp',
+    });
+  }
+
+  // 1-10. 로밍/eSIM · 환전(가지급금) · 어댑터 준비 (수동 체크 항목)
   {
     const id = 'pre_roaming_card';
     const r = applyOverride(
@@ -292,15 +320,15 @@ export function evaluateTripChecklists(bundle: TripBundle): FullTripChecklistEva
       false,
       false,
       '',
-      isOverseas ? '로밍/eSIM · 해외결제 카드 · 환전/가지급금 확인' : '신분증 · 법인카드 · 교통편 모바일 발권 확인'
+      isOverseas ? '로밍/eSIM · 환전/가지급금 · 어댑터 준비 확인' : '신분증 · 명함 · 교통편 모바일 발권 확인'
     );
     preItems.push({
       id,
       phase: 'pre',
-      label: isOverseas ? '로밍/eSIM · 법인카드 · 환전(가지급금) 준비' : '신분증 · 법인카드 · 준비물 점검',
+      label: isOverseas ? '로밍/eSIM · 환전(가지급금) · 어댑터 준비' : '신분증 · 명함 · 준비물 점검',
       description: isOverseas
-        ? '해외 로밍 개통, 법인카드 한도·해외결제, 소액 현금·어댑터 준비'
-        : '법인카드, 명함, 노트북 충전기, 이동편 탑승권 확인',
+        ? '해외 로밍 개통, 소액 현금·환전, 멀티어댑터 준비'
+        : '신분증, 명함, 노트북 충전기, 이동편 탑승권 확인',
       autoLinked: false,
       autoCompleted: false,
       ...r,
@@ -365,7 +393,7 @@ export function evaluateTripChecklists(bundle: TripBundle): FullTripChecklistEva
     const hasWarn = expCount > 0 && missingReceipts > 0;
     const totalExpKrw = bundle.expenses.reduce((s, e) => s + e.amountKrw, 0);
     const ev = done
-      ? `경비 ${expCount}건 · ${formatKrw(totalExpKrw)} (영수증 확인 완료)`
+      ? `경비 ${expCount}건 · 추정 ${formatKrw(totalExpKrw)} (영수증 확인 완료)`
       : hasWarn
         ? `경비 ${expCount}건 중 영수증 미첨부 ${missingReceipts}건`
         : '';
@@ -374,11 +402,43 @@ export function evaluateTripChecklists(bundle: TripBundle): FullTripChecklistEva
       id,
       phase: 'post',
       label: '실비 경비 등록 · 영수증 증빙 첨부',
-      description: '법인카드·개인카드·현금 영수증 등록 및 증빙 첨부',
+      description: '법인카드(현지통화/국내 KRW)·개인카드 영수증 등록 및 사진 첨부',
       autoLinked: true,
       autoCompleted: done,
       ...r,
       target: { mainTab: 'report', reportSub: 'expenses', expenseSub: 'all' },
+    });
+  }
+
+  // 2-3.5. 법인카드 반납 (출장경비 등록 시 자동 완성 처리)
+  {
+    const id = 'post_corp_card_return';
+    const expCount = bundle.expenses.length;
+    const corpCount = bundle.expenses.filter((e) => e.settlementType === 'corporate_card').length;
+    const done = expCount > 0;
+    const ev = done
+      ? corpCount > 0
+        ? `출장경비 ${expCount}건(법인카드 ${corpCount}건) 등록됨 → 법인카드 반납 자동 완료`
+        : `출장경비 ${expCount}건 등록됨 → 법인카드 반납 자동 완료`
+      : '';
+    const r = applyOverride(
+      id,
+      done,
+      false,
+      ev,
+      meta.corpCardPickedUp
+        ? '법인카드 수령 상태 — 출장경비를 등록하면 자동으로 반납 완료 표기됩니다'
+        : '출장경비 등록 시 법인카드 반납 자동 완료 (미수령 시 제외 가능)'
+    );
+    postItems.push({
+      id,
+      phase: 'post',
+      label: '법인카드 반납',
+      description: '출장 후 출장경비 등록 시 법인카드 반납으로 자동 처리',
+      autoLinked: true,
+      autoCompleted: done,
+      ...r,
+      target: { mainTab: 'report', reportSub: 'expenses', expenseSub: 'corp' },
     });
   }
 

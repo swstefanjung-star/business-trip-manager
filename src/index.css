@@ -45,4 +45,13 @@
     margin: 0 !important;
     max-width: 100% !important;
   }
+
+  .receipt-a4-page {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
 }

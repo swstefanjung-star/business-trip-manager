@@ -155,6 +155,8 @@ export interface TripSettlementMeta {
   companyReceivedAmountKrw?: number; // 실제 일괄 수령액 (환율 차액 반영 가능)
   distributions?: Record<string, MemberDistributionStatus>; // 출장자별 배분 완료 체크
   returnExchangeRateDate?: string; // 복귀일 환율 기준일 (AD-023)
+  corpCardPickedUp?: boolean; // 출장 전 법인카드 수령 체크
+  corpCardPickedUpDate?: string; // 법인카드 수령일
   erp?: ErpSettlementMeta; // 회사 ERP(출장경비정산서_hiair) 연동 데이터
   checklist?: TripChecklistMeta; // 출장 전·후 체크리스트 상태
 }

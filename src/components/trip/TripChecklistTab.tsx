@@ -59,6 +59,30 @@ export const TripChecklistTab: React.FC<Props> = ({ bundle, onChangeBundle, onJu
   };
 
   const handleToggleItem = async (item: EvaluatedChecklistItem) => {
+    // 0. settlementMeta boolean 필드 직접 연동 (예: 법인카드 수령)
+    if (item.metaBoolField === 'corpCardPickedUp') {
+      const prevMeta = bundle.trip.settlementMeta || {};
+      const nextVal = !Boolean(prevMeta.corpCardPickedUp);
+      const nextOverrides = { ...overrides };
+      delete nextOverrides[item.id];
+      await onChangeBundle({
+        ...bundle,
+        trip: {
+          ...bundle.trip,
+          settlementMeta: {
+            ...prevMeta,
+            corpCardPickedUp: nextVal,
+            corpCardPickedUpDate: nextVal ? new Date().toISOString().slice(0, 10) : '',
+            checklist: {
+              ...checklistMeta,
+              overrides: nextOverrides,
+            },
+          },
+        },
+      });
+      return;
+    }
+
     // 1. trip의 기본 boolean 필드와 직접 연동된 항목 (법인카드 제출 / 개인 청구 / 지급 완료)
     if (item.tripBoolField) {
       const currentVal = Boolean(bundle.trip[item.tripBoolField]);
@@ -249,14 +273,14 @@ export const TripChecklistTab: React.FC<Props> = ({ bundle, onChangeBundle, onJu
                 <button
                   type="button"
                   onClick={() => void handleToggleItem(item)}
-                  disabled={isAutoDone && !item.tripBoolField}
+                  disabled={isAutoDone && !item.tripBoolField && !item.metaBoolField}
                   title={
-                    isAutoDone && !item.tripBoolField
+                    isAutoDone && !item.tripBoolField && !item.metaBoolField
                       ? '정리된 데이터와 자동 연동되어 완성 표기됩니다.'
                       : '클릭하여 완료 상태 전환'
                   }
                   className={`mt-0.5 shrink-0 ${
-                    isAutoDone && !item.tripBoolField ? 'cursor-default' : 'cursor-pointer'
+                    isAutoDone && !item.tripBoolField && !item.metaBoolField ? 'cursor-default' : 'cursor-pointer'
                   }`}
                 >
                   {isDone ? (
@@ -290,7 +314,7 @@ export const TripChecklistTab: React.FC<Props> = ({ bundle, onChangeBundle, onJu
                         완성
                       </span>
                     )}
-                    {isAutoDone && (
+                    {isAutoDone && item.autoLinked && (
                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
                         <Sparkles className="w-2.5 h-2.5" /> 자동연동
                       </span>
