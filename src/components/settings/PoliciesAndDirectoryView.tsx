@@ -89,7 +89,7 @@ export const PoliciesAndDirectoryView: React.FC<Props> = ({
   onPromoteDirectoryMember,
 }) => {
   const [subTab, setSubTab] = useState<'policies' | 'directory'>('policies');
-  const [regionFilter, setRegionFilter] = useState<'all' | RegionGrade>('all');
+  const [regionFilter, setRegionFilter] = useState<RegionGrade>('domestic');
   const [showGuidelineInfo, setShowGuidelineInfo] = useState(false);
 
   const [editingPolicyId, setEditingPolicyId] = useState<string | null>(null);
@@ -115,12 +115,9 @@ export const PoliciesAndDirectoryView: React.FC<Props> = ({
 
   const filteredPolicies = useMemo(() => {
     const rankOrder = new Map<string, number>(COMPANY_RANKS.map((r, i) => [r, i]));
-    const gradeOrder: Record<RegionGrade, number> = { domestic: 0, overseas_a: 1, overseas_b: 2, overseas_c: 3 };
     return policies
-      .filter((p) => regionFilter === 'all' || p.regionGrade === regionFilter)
+      .filter((p) => p.regionGrade === regionFilter)
       .sort((a, b) => {
-        const gDiff = gradeOrder[a.regionGrade] - gradeOrder[b.regionGrade];
-        if (gDiff !== 0) return gDiff;
         const ra = rankOrder.has(a.rank) ? rankOrder.get(a.rank)! : 99;
         const rb = rankOrder.has(b.rank) ? rankOrder.get(b.rank)! : 99;
         return ra - rb;
@@ -535,25 +532,32 @@ export const PoliciesAndDirectoryView: React.FC<Props> = ({
 
           {/* 지역 필터 */}
           <div className="flex flex-wrap gap-1.5 text-xs">
-            {[
-              { id: 'all', label: `전체 (${policies.length})` },
-              { id: 'domestic', label: '국내 출장' },
-              { id: 'overseas_a', label: '해외 특별지역' },
-              { id: 'overseas_b', label: '해외 일반지역' },
-            ].map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setRegionFilter(f.id as typeof regionFilter)}
-                className={`px-3 py-1 rounded-lg font-semibold ${
-                  regionFilter === f.id
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
+            {(
+              [
+                { id: 'domestic' as RegionGrade, label: '국내 출장' },
+                { id: 'overseas_a' as RegionGrade, label: '해외 특별지역' },
+                { id: 'overseas_b' as RegionGrade, label: '해외 일반지역' },
+                ...(policies.some((p) => p.regionGrade === 'overseas_c')
+                  ? [{ id: 'overseas_c' as RegionGrade, label: '해외 기타지역' }]
+                  : []),
+              ]
+            ).map((f) => {
+              const cnt = policies.filter((p) => p.regionGrade === f.id).length;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setRegionFilter(f.id)}
+                  className={`px-3 py-1 rounded-lg font-semibold ${
+                    regionFilter === f.id
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {f.label} ({cnt})
+                </button>
+              );
+            })}
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
