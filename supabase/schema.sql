@@ -15,6 +15,7 @@ create table if not exists public.allowance_policies (
   currency text not null default 'KRW',
   daily_allowance numeric not null default 0,
   meal_allowance numeric not null default 0,
+  meal_type text not null default 'cap' check (meal_type in ('cap', 'fixed')),
   lodging_allowance numeric not null default 0,
   lodging_type text not null default 'cap' check (lodging_type in ('cap', 'fixed')),
   prep_allowance numeric not null default 0,
@@ -64,6 +65,7 @@ create table if not exists public.trips (
   archive_checksum text not null default '',
   cloud_storage_cleaned boolean not null default false,
   notes text not null default '',
+  settlement_meta jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

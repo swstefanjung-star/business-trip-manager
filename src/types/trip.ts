@@ -54,12 +54,31 @@ export interface AllowancePolicy {
   rank: string;
   regionGrade: RegionGrade;
   currency: string;
-  dailyAllowance: number;
-  mealAllowance: number;
-  lodgingAllowance: number;
+  dailyAllowance: number; // 해외 제수당(1일당 정액) / 국내 일비
+  mealAllowance: number; // 식비 (1일 3식 기준 한도 또는 정액)
+  mealType?: 'cap' | 'fixed'; // 'cap' = 한도 내 실비(QHSEI-030 기본), 'fixed' = 정액 지급
+  lodgingAllowance: number; // 숙박비 (1박당 한도 또는 정액, 0이면 한도 없는 실비)
   lodgingType: 'cap' | 'fixed';
   prepAllowance: number;
   notes: string;
+}
+
+export interface MemberDistributionStatus {
+  distributed: boolean;
+  distributedDate?: string;
+  distributedAmountKrw?: number;
+  note?: string;
+}
+
+export interface TripSettlementMeta {
+  payoutMode?: 'individual' | 'consolidated'; // 개별 지급 vs 대표자 일괄 정산·수령 후 배분
+  representativeMemberId?: string; // 일괄 수령 대표자 ID
+  representativeName?: string; // 대표 수령인 표시명 (직접 수정 가능)
+  companyReceived?: boolean; // 대표자가 회사로부터 일괄 수령 완료 여부
+  companyReceivedDate?: string; // 회사 일괄 수령일
+  companyReceivedAmountKrw?: number; // 실제 일괄 수령액 (환율 차액 반영 가능)
+  distributions?: Record<string, MemberDistributionStatus>; // 출장자별 배분 완료 체크
+  returnExchangeRateDate?: string; // 복귀일 환율 기준일 (AD-023)
 }
 
 export interface MemberDirectoryEntry {
@@ -97,6 +116,7 @@ export interface Trip {
   archiveChecksum: string;
   cloudStorageCleaned: boolean;
   notes: string;
+  settlementMeta?: TripSettlementMeta;
   createdAt: string;
   updatedAt: string;
 }
@@ -468,10 +488,10 @@ export const TRIP_STATUS_LABELS: Record<TripStatus, string> = {
 };
 
 export const REGION_GRADE_LABELS: Record<RegionGrade, string> = {
-  domestic: '국내',
-  overseas_a: '해외 가등급 (주요 도시)',
-  overseas_b: '해외 나등급 (일반 도시)',
-  overseas_c: '해외 다등급 (기타 지역)',
+  domestic: '국내 출장',
+  overseas_a: '해외 특별지역 (유럽·미주·일본·노르웨이 등)',
+  overseas_b: '해외 일반지역 (중국·동남아 등 그 외 국가)',
+  overseas_c: '해외 기타지역 (사용자 지정)',
 };
 
 export const SETTLEMENT_TYPE_LABELS: Record<SettlementType, string> = {

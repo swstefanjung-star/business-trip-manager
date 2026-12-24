@@ -77,6 +77,7 @@ export async function pushFullTripToSupabase(bundle: TripBundle): Promise<{ ok: 
       archive_checksum: t.archiveChecksum,
       cloud_storage_cleaned: t.cloudStorageCleaned,
       notes: t.notes,
+      settlement_meta: t.settlementMeta || {},
       updated_at: new Date().toISOString(),
     });
     if (tripErr) throw tripErr;
@@ -467,6 +468,7 @@ export async function pushAllLocalToSupabase(): Promise<{ ok: boolean; message: 
           currency: p.currency,
           daily_allowance: p.dailyAllowance,
           meal_allowance: p.mealAllowance,
+          meal_type: p.mealType || 'cap',
           lodging_allowance: p.lodgingAllowance,
           lodging_type: p.lodgingType,
           prep_allowance: p.prepAllowance,
@@ -536,6 +538,7 @@ export async function pullAllFromSupabase(): Promise<{ ok: boolean; message: str
         currency: row.currency,
         dailyAllowance: Number(row.daily_allowance),
         mealAllowance: Number(row.meal_allowance),
+        mealType: row.meal_type === 'fixed' ? 'fixed' : 'cap',
         lodgingAllowance: Number(row.lodging_allowance),
         lodgingType: row.lodging_type,
         prepAllowance: Number(row.prep_allowance),
@@ -621,6 +624,7 @@ export async function pullAllFromSupabase(): Promise<{ ok: boolean; message: str
         archiveChecksum: tr.archive_checksum || '',
         cloudStorageCleaned: Boolean(tr.cloud_storage_cleaned),
         notes: tr.notes || '',
+        settlementMeta: (tr.settlement_meta as Trip['settlementMeta']) || undefined,
         createdAt: tr.created_at,
         updatedAt: tr.updated_at,
       };
@@ -1003,3 +1007,65 @@ async function replaceChildRows(
     if (insErr) throw insErr;
   }
 }
+
+export async function syncPolicyToSupabase(p: AllowancePolicy): Promise<void> {
+  try {
+    const { client, userId } = await requireAuth();
+    await client.from('allowance_policies').upsert({
+      id: p.id,
+      user_id: userId,
+      rank: p.rank,
+      region_grade: p.regionGrade,
+      currency: p.currency,
+      daily_allowance: p.dailyAllowance,
+      meal_allowance: p.mealAllowance,
+      meal_type: p.mealType || 'cap',
+      lodging_allowance: p.lodgingAllowance,
+      lodging_type: p.lodgingType,
+      prep_allowance: p.prepAllowance,
+      notes: p.notes,
+      updated_at: new Date().toISOString(),
+    });
+  } catch {
+    // ignore offline/unauth errors
+  }
+}
+
+export async function deletePolicyFromSupabase(id: string): Promise<void> {
+  try {
+    const { client, userId } = await requireAuth();
+    await client.from('allowance_policies').delete().eq('user_id', userId).eq('id', id);
+  } catch {
+    // ignore offline/unauth errors
+  }
+}
+
+export async function syncDirectoryToSupabase(d: MemberDirectoryEntry): Promise<void> {
+  try {
+    const { client, userId } = await requireAuth();
+    await client.from('member_directory').upsert({
+      id: d.id,
+      user_id: userId,
+      name_kr: d.nameKr,
+      name_en: d.nameEn,
+      department: d.department,
+      rank: d.rank,
+      phone: d.phone,
+      email: d.email,
+      emergency_contact: d.emergencyContact,
+      notes: d.notes,
+    });
+  } catch {
+    // ignore offline/unauth errors
+  }
+}
+
+export async function deleteDirectoryFromSupabase(id: string): Promise<void> {
+  try {
+    const { client, userId } = await requireAuth();
+    await client.from('member_directory').delete().eq('user_id', userId).eq('id', id);
+  } catch {
+    // ignore offline/unauth errors
+  }
+}
+

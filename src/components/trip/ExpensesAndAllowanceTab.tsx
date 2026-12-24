@@ -3,6 +3,8 @@ import {
   AlertCircle,
   AlertTriangle,
   Camera,
+  Car,
+  CheckCircle2,
   Coins,
   CreditCard,
   Paperclip,
@@ -13,6 +15,7 @@ import {
   Save,
   Trash2,
   Upload,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -21,18 +24,26 @@ import {
   EXPENSE_CATEGORY_LABELS,
   ExpenseCategory,
   ExpenseItem,
+  MemberDistributionStatus,
   REGION_GRADE_LABELS,
   SETTLEMENT_TYPE_LABELS,
   SettlementStatus,
   SettlementType,
   TripAllowanceItem,
   TripBundle,
+  TripSettlementMeta,
 } from '../../types/trip';
 import { getFileBlob, saveFileBlob } from '../../services/storage/localDb';
-import { buildAutoAllowanceForMember, computeAllowanceTotalKrw, findMatchingPolicy } from '../../utils/allowanceCalc';
+import {
+  DEFAULT_USD_RATE_KRW,
+  buildAutoAllowanceForMember,
+  computeAllowanceTotalKrw,
+  findMatchingPolicy,
+} from '../../utils/allowanceCalc';
 import { fetchFreeExchangeRateToKrw } from '../../utils/exchangeRate';
 import { calcTripDaysNights, formatBytes, formatCurrency, formatKrw, uid } from '../../utils/format';
 import { compressImageFile } from '../../utils/imageCompress';
+import { getSavedMileageRateKrw } from '../settings/PoliciesAndDirectoryView';
 
 interface Props {
   bundle: TripBundle;
@@ -53,12 +64,20 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
   onChangeBundle,
   onPreviewFile,
 }) => {
-  const [sub, setSub] = useState<'all' | 'corp' | 'personal' | 'allowances' | 'print'>('all');
+  const [sub, setSub] = useState<'all' | 'corp' | 'personal' | 'allowances' | 'consolidated' | 'print'>('all');
   const [memberFilter, setMemberFilter] = useState<string>('all');
   const [printMode, setPrintMode] = useState<'corp' | 'personal' | 'all'>('personal');
   const [gridCols, setGridCols] = useState<2 | 4>(4);
   const [rateMsg, setRateMsg] = useState('');
   const [receiptUrls, setReceiptUrls] = useState<Record<string, string>>({});
+
+  // 국내 자차 마일리지 계산기 (QHSEI-030 첨부 2)
+  const [showMileageCalc, setShowMileageCalc] = useState(false);
+  const [mileageDate, setMileageDate] = useState(bundle.trip.startDate);
+  const [mileageRoute, setMileageRoute] = useState('');
+  const [mileageKm, setMileageKm] = useState<number>(0);
+  const [mileageRate, setMileageRate] = useState<number>(getSavedMileageRateKrw());
+  const [mileageTollKrw, setMileageTollKrw] = useState<number>(0);
 
   // 신규/수정 경비 입력 폼
   const [editingExpId, setEditingExpId] = useState<string | null>(null);
@@ -73,7 +92,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
     exchangeRate: bundle.trip.defaultExchangeRate || 1,
     krwManualOverride: false,
     manualAmountKrw: 0,
-    cardLabel: '법인 #4821',
+    cardLabel: '',
     approvalNo: '',
     attendees: '',
     purpose: '',
@@ -115,6 +134,44 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
   const corpMissingReceipts = corpExpenses.filter((e) => e.receiptStatus === 'missing').length;
   const personalMissingReceipts = personalExpenses.filter((e) => e.receiptStatus === 'missing').length;
 
+  // 대표자 일괄 정산·수령 후 배분 메타데이터
+  const settlementMeta: TripSettlementMeta = bundle.trip.settlementMeta || {};
+  const payoutMode: 'individual' | 'consolidated' = settlementMeta.payoutMode || 'individual';
+  const defaultLeader = bundle.members.find((m) => m.role === 'leader') || bundle.members[0];
+  const repMember =
+    bundle.members.find((m) => m.id === settlementMeta.representativeMemberId) || defaultLeader || null;
+  const repDisplayName =
+    settlementMeta.representativeName ||
+    (repMember ? `${repMember.nameKr}${repMember.rank ? ` ${repMember.rank}` : ''}` : '대표 수령인 미지정');
+
+  const updateSettlementMeta = async (patch: Partial<TripSettlementMeta>) => {
+    const nextMeta: TripSettlementMeta = {
+      ...settlementMeta,
+      ...patch,
+    };
+    await onChangeBundle({
+      ...bundle,
+      trip: {
+        ...bundle.trip,
+        settlementMeta: nextMeta,
+      },
+    });
+  };
+
+  const updateMemberDistribution = async (memberId: string, patch: Partial<MemberDistributionStatus>) => {
+    const prevMap = settlementMeta.distributions || {};
+    const prevRow = prevMap[memberId] || { distributed: false };
+    await updateSettlementMeta({
+      distributions: {
+        ...prevMap,
+        [memberId]: {
+          ...prevRow,
+          ...patch,
+        },
+      },
+    });
+  };
+
   // 법인카드별 소계
   const corpByCard = Object.entries(
     corpExpenses.reduce<Record<string, { count: number; totalKrw: number }>>((acc, ex) => {
@@ -141,30 +198,82 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
     })
     .filter((x) => x.count > 0);
 
-  // 출장자별(개인별) 최종 지급액 산출
+  // 출장자별(개인별) 최종 지급액 및 대표 배분 현황 산출
   const perMemberPayouts = bundle.members.map((m) => {
     const pReal = personalExpenses.filter((e) => e.tripMemberId === m.id).reduce((s, e) => s + e.amountKrw, 0);
     const allow = bundle.allowances.filter((a) => a.tripMemberId === m.id).reduce((s, a) => s + a.totalKrw, 0);
+    const dist = settlementMeta.distributions?.[m.id] || { distributed: false };
+    const calculatedTotal = pReal + allow;
+    const payoutAmount = dist.distributedAmountKrw !== undefined ? dist.distributedAmountKrw : calculatedTotal;
+    const isRep = repMember?.id === m.id;
     return {
       member: m,
+      isRep,
       personalRealKrw: pReal,
       allowanceKrw: allow,
-      totalPayoutKrw: pReal + allow,
+      totalPayoutKrw: calculatedTotal,
+      payoutAmountKrw: payoutAmount,
+      distribution: dist,
     };
   });
 
-  // 숙박비 한도 초과 여부 체크
-  const { nights } = calcTripDaysNights(bundle.trip.startDate, bundle.trip.endDate);
+  const unassignedPersonalKrw = personalExpenses
+    .filter((e) => !e.tripMemberId || !bundle.members.some((m) => m.id === e.tripMemberId))
+    .reduce((s, e) => s + e.amountKrw, 0);
+
+  // 대표 배분 현황 집계 (동행자 기준)
+  const companionPayouts = perMemberPayouts.filter((p) => !p.isRep);
+  const companionTotalToDistribute = companionPayouts.reduce((s, p) => s + p.payoutAmountKrw, 0);
+  const companionDistributedTotal = companionPayouts
+    .filter((p) => p.distribution.distributed)
+    .reduce((s, p) => s + p.payoutAmountKrw, 0);
+  const companionPendingCount = companionPayouts.filter((p) => !p.distribution.distributed && p.payoutAmountKrw > 0).length;
+  const companionRemainingKrw = Math.max(0, companionTotalToDistribute - companionDistributedTotal);
+
+  // 숙박비 & 식비 한도 초과 여부 체크 (QHSEI-030 기준, 임원 한도 0 = 무제한 실비)
+  const { days, nights } = calcTripDaysNights(bundle.trip.startDate, bundle.trip.endDate);
   const totalLodgingExpenseKrw = bundle.expenses
     .filter((e) => e.category === 'lodging')
     .reduce((s, e) => s + e.amountKrw, 0);
-  const totalLodgingCapKrw = bundle.members.reduce((sum, m) => {
+  const totalMealExpenseKrw = bundle.expenses
+    .filter((e) => e.category === 'meal')
+    .reduce((s, e) => s + e.amountKrw, 0);
+
+  const hasUnlimitedExec = bundle.members.some((m) => {
     const pol = findMatchingPolicy(policies, m.rank, bundle.trip.regionGrade);
-    if (!pol || pol.lodgingAllowance <= 0) return sum;
-    const rate = pol.currency === 'KRW' ? 1 : pol.currency === bundle.trip.defaultCurrency ? bundle.trip.defaultExchangeRate : 1380;
-    return sum + pol.lodgingAllowance * Math.max(1, nights) * rate;
-  }, 0);
+    return pol && pol.lodgingAllowance === 0 && pol.mealAllowance === 0;
+  });
+
+  const totalLodgingCapKrw = hasUnlimitedExec
+    ? 0
+    : bundle.members.reduce((sum, m) => {
+        const pol = findMatchingPolicy(policies, m.rank, bundle.trip.regionGrade);
+        if (!pol || pol.lodgingAllowance <= 0) return sum;
+        const rate =
+          pol.currency === 'KRW'
+            ? 1
+            : pol.currency === bundle.trip.defaultCurrency
+              ? bundle.trip.defaultExchangeRate
+              : DEFAULT_USD_RATE_KRW;
+        return sum + pol.lodgingAllowance * Math.max(1, nights) * rate;
+      }, 0);
+
+  const totalMealCapKrw = hasUnlimitedExec
+    ? 0
+    : bundle.members.reduce((sum, m) => {
+        const pol = findMatchingPolicy(policies, m.rank, bundle.trip.regionGrade);
+        if (!pol || pol.mealAllowance <= 0 || pol.mealType === 'fixed') return sum;
+        const rate =
+          pol.currency === 'KRW'
+            ? 1
+            : pol.currency === bundle.trip.defaultCurrency
+              ? bundle.trip.defaultExchangeRate
+              : DEFAULT_USD_RATE_KRW;
+        return sum + pol.mealAllowance * Math.max(1, days) * rate;
+      }, 0);
+
   const lodgingCapExceeded = totalLodgingCapKrw > 0 && totalLodgingExpenseKrw > totalLodgingCapKrw;
+  const mealCapExceeded = totalMealCapKrw > 0 && totalMealExpenseKrw > totalMealCapKrw;
 
   const handleFetchRate = async () => {
     setRateMsg('무료 환율 조회 중...');
@@ -175,6 +284,66 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
     } else {
       setRateMsg('환율 조회 실패 — 수동으로 입력해 주세요.');
     }
+  };
+
+  const handleFetchAllowanceUsdRate = async () => {
+    setRateMsg('USD 기준 환율 조회 중...');
+    const res = await fetchFreeExchangeRateToKrw('USD');
+    if (res) {
+      const updated = bundle.allowances.map((a) => {
+        if (a.currency !== 'USD') return a;
+        const merged = { ...a, exchangeRate: res.rate };
+        merged.totalKrw = computeAllowanceTotalKrw(merged);
+        return merged;
+      });
+      await onChangeBundle({
+        ...bundle,
+        trip: {
+          ...bundle.trip,
+          settlementMeta: {
+            ...settlementMeta,
+            returnExchangeRateDate: res.date,
+          },
+        },
+        allowances: updated,
+      });
+      setRateMsg(`USD 환율 ${res.rate}원 (${res.date}, ECB) 제수당 전체 반영 완료`);
+    } else {
+      setRateMsg('USD 환율 조회 실패 — 수동으로 입력해 주세요.');
+    }
+  };
+
+  const handleAddMileageExpense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mileageKm <= 0 && mileageTollKrw <= 0) return;
+    const distanceFee = Math.round(mileageKm * mileageRate);
+    const total = distanceFee + Math.round(mileageTollKrw || 0);
+    const item: ExpenseItem = {
+      id: uid(),
+      tripId: bundle.trip.id,
+      date: mileageDate || bundle.trip.startDate,
+      settlementType: 'personal_cash',
+      tripMemberId: repMember?.id || bundle.members[0]?.id,
+      category: 'transport',
+      merchant: `자차 마일리지 (${mileageRoute.trim() || '국내 출장 운행'})`,
+      currency: 'KRW',
+      amountOriginal: total,
+      exchangeRate: 1,
+      amountKrw: total,
+      purpose: `QHSEI-030 자차 마일리지: ${mileageKm}km × ${mileageRate.toLocaleString()}원 = ${distanceFee.toLocaleString()}원${
+        mileageTollKrw > 0 ? ` + 통행료 ${mileageTollKrw.toLocaleString()}원` : ''
+      }`,
+      receiptStatus: mileageTollKrw > 0 ? 'missing' : 'not_required',
+      settlementStatus: 'draft',
+    };
+    await onChangeBundle({
+      ...bundle,
+      expenses: [...bundle.expenses, item],
+    });
+    setMileageRoute('');
+    setMileageKm(0);
+    setMileageTollKrw(0);
+    setShowMileageCalc(false);
   };
 
   const resetForm = () => {
@@ -381,12 +550,20 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
           <div className="text-[11px] text-slate-500 mt-0.5">{bundle.allowances.length}명 산정됨</div>
         </div>
         <div className="bg-emerald-50 rounded-xl border border-emerald-200 p-3.5">
-          <div className="text-[11px] text-emerald-800 font-bold">회사 지급 예정 (실비+제수당)</div>
+          <div className="text-[11px] text-emerald-800 font-bold">
+            {payoutMode === 'consolidated' ? `대표 일괄 수령 (${repDisplayName})` : '회사 지급 예정 (실비+제수당)'}
+          </div>
           <div className="text-lg font-extrabold text-emerald-900 mt-1">{formatKrw(netCompanyPayout)}</div>
           <div className="text-[11px] text-emerald-700 mt-0.5">
-            {bundle.trip.advancePaymentKrw > 0
-              ? `가지급금 ${formatKrw(bundle.trip.advancePaymentKrw)} 차감`
-              : '개인 환급 + 제수당 합계'}
+            {payoutMode === 'consolidated'
+              ? companionPendingCount > 0
+                ? `동행자 미배분 ${companionPendingCount}명 (${formatKrw(companionRemainingKrw)})`
+                : bundle.members.length > 1
+                  ? '동행자 배분 완료'
+                  : '대표 일괄 수령 모드'
+              : bundle.trip.advancePaymentKrw > 0
+                ? `가지급금 ${formatKrw(bundle.trip.advancePaymentKrw)} 차감`
+                : '개인 환급 + 제수당 합계'}
           </div>
         </div>
         <div className="col-span-2 lg:col-span-1 bg-slate-900 text-white rounded-xl p-3.5">
@@ -396,13 +573,22 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* 숙박비 한도 초과 경고 */}
+      {/* 숙박비 · 식비 한도 초과 경고 (QHSEI-030 기준) */}
       {lodgingCapExceeded && (
         <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-2.5 flex items-center gap-2 text-xs text-amber-900 no-print">
           <AlertTriangle className="w-4 h-4 shrink-0 text-amber-700" />
           <span>
-            숙박비 실비 합계(<strong>{formatKrw(totalLodgingExpenseKrw)}</strong>)가 회사 직급별 기준 상한액 추정치(
-            <strong>{formatKrw(totalLodgingCapKrw)}</strong>)를 초과했습니다. 사유서를 결과보고서에 기재하세요.
+            숙박비 실비 합계(<strong>{formatKrw(totalLodgingExpenseKrw)}</strong>)가 QHSEI-030 직급·지역별 상한액 추정치(
+            <strong>{formatKrw(totalLodgingCapKrw)}</strong>)를 초과했습니다. (식사 포함 숙박 시 숙박+식비 합산 한도 적용 가능 · 사유서 기재)
+          </span>
+        </div>
+      )}
+      {mealCapExceeded && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-2.5 flex items-center gap-2 text-xs text-amber-900 no-print">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-700" />
+          <span>
+            식비 실비 합계(<strong>{formatKrw(totalMealExpenseKrw)}</strong>)가 QHSEI-030 1일 3식 기준 상한액 추정치(
+            <strong>{formatKrw(totalMealCapKrw)}</strong>)를 초과했습니다.
           </span>
         </div>
       )}
@@ -474,7 +660,14 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
             { id: 'corp', label: `법인카드 정산 (${corpExpenses.length})` },
             { id: 'personal', label: `개인 실비·환급 (${personalExpenses.length})` },
             { id: 'allowances', label: `직급별 제수당 (${bundle.allowances.length}명)` },
-            { id: 'print', label: '증빙서류 A4 출력 / PDF' },
+            {
+              id: 'consolidated',
+              label:
+                payoutMode === 'consolidated'
+                  ? `일괄 수령·배분 (${bundle.members.length}명 · 대표)`
+                  : `일괄 수령·배분`,
+            },
+            { id: 'print', label: '증빙서류 A4 출력 (AD-023)' },
           ].map((t) => (
             <button
               key={t.id}
@@ -483,8 +676,12 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                 sub === t.id
                   ? t.id === 'print'
                     ? 'bg-slate-900 text-white'
-                    : 'bg-blue-700 text-white'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                    : t.id === 'consolidated'
+                      ? 'bg-emerald-700 text-white'
+                      : 'bg-blue-700 text-white'
+                  : t.id === 'consolidated' && payoutMode === 'consolidated'
+                    ? 'bg-emerald-50 border border-emerald-300 text-emerald-900 hover:bg-emerald-100'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
               }`}
             >
               {t.label}
@@ -511,6 +708,78 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
       {/* 1~3. 실비 영수증 등록/수정 및 목록 + 소계 표 */}
       {(sub === 'all' || sub === 'corp' || sub === 'personal') && (
         <div className="space-y-4 no-print">
+          {/* 국내 자차 마일리지 계산기 (QHSEI-030 첨부 2) */}
+          {showMileageCalc && (
+            <form
+              onSubmit={handleAddMileageExpense}
+              className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 space-y-3 text-xs"
+            >
+              <div className="flex items-center justify-between">
+                <div className="font-bold text-amber-950 flex items-center gap-1.5">
+                  <Car className="w-4 h-4 text-amber-700" />
+                  국내 자차 마일리지 교통비 자동 계산 (QHSEI-030 첨부 2)
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMileageCalc(false)}
+                  className="text-slate-500 hover:text-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+                <input
+                  type="date"
+                  value={mileageDate}
+                  onChange={(e) => setMileageDate(e.target.value)}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+                <input
+                  placeholder="운행 구간 (예: 김해 본사 ↔ 창원)"
+                  value={mileageRoute}
+                  onChange={(e) => setMileageRoute(e.target.value)}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+                <input
+                  type="number"
+                  placeholder="운행거리 (km)"
+                  value={mileageKm || ''}
+                  onChange={(e) => setMileageKm(Number(e.target.value) || 0)}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+                <input
+                  type="number"
+                  placeholder="km당 단가 (원)"
+                  value={mileageRate}
+                  onChange={(e) => setMileageRate(Number(e.target.value) || 0)}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+                <input
+                  type="number"
+                  placeholder="통행료 실비 (원)"
+                  value={mileageTollKrw || ''}
+                  onChange={(e) => setMileageTollKrw(Number(e.target.value) || 0)}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-amber-900">
+                  계산 금액:{' '}
+                  <strong>
+                    {formatKrw(Math.round(mileageKm * mileageRate) + Math.round(mileageTollKrw || 0))}
+                  </strong>{' '}
+                  ({mileageKm}km × {mileageRate.toLocaleString()}원 + 통행료 {(mileageTollKrw || 0).toLocaleString()}원)
+                </div>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded-lg bg-amber-700 text-white font-bold hover:bg-amber-800"
+                >
+                  개인 교통비로 등록
+                </button>
+              </div>
+            </form>
+          )}
+
           <form onSubmit={handleSubmitExpense} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -527,17 +796,26 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                   </button>
                 )}
               </div>
-              <label className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-semibold cursor-pointer hover:bg-blue-100">
-                <Camera className="w-3.5 h-3.5" />
-                {form.pendingFile ? `선택됨: ${form.pendingFile.name}` : '영수증 촬영 / 파일 선택'}
-                <input
-                  type="file"
-                  accept="image/*,application/pdf"
-                  capture="environment"
-                  className="hidden"
-                  onChange={(e) => setForm({ ...form, pendingFile: e.target.files?.[0] || null })}
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowMileageCalc((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 font-semibold hover:bg-amber-100"
+                >
+                  <Car className="w-3.5 h-3.5" /> 자차 마일리지 ({mileageRate}원/km)
+                </button>
+                <label className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-semibold cursor-pointer hover:bg-blue-100">
+                  <Camera className="w-3.5 h-3.5" />
+                  {form.pendingFile ? `선택됨: ${form.pendingFile.name}` : '영수증 촬영 / 파일 선택'}
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => setForm({ ...form, pendingFile: e.target.files?.[0] || null })}
+                  />
+                </label>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
@@ -600,10 +878,13 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                   className="px-2 py-1.5 border border-slate-300 rounded-lg bg-white"
                 >
                   <option value="KRW">KRW</option>
-                  <option value="JPY">JPY</option>
                   <option value="USD">USD</option>
-                  <option value="EUR">EUR</option>
                   <option value="CNY">CNY</option>
+                  <option value="NOK">NOK</option>
+                  <option value="EUR">EUR</option>
+                  <option value="JPY">JPY</option>
+                  <option value="GBP">GBP</option>
+                  <option value="SGD">SGD</option>
                 </select>
                 <input
                   type="number"
@@ -875,16 +1156,43 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
               )}
             </div>
             <div className="bg-white rounded-xl border border-emerald-200 p-3.5 space-y-2">
-              <div className="font-bold text-emerald-900">출장자별 회사 지급액 (실비+제수당)</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-bold text-emerald-900">
+                  {payoutMode === 'consolidated' ? `대표 일괄 수령·배분 (${repDisplayName})` : '출장자별 회사 지급액 (실비+제수당)'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSub('consolidated')}
+                  className="text-[11px] font-bold text-emerald-700 hover:underline"
+                >
+                  일괄 배분 설정 →
+                </button>
+              </div>
               {perMemberPayouts.length === 0 ? (
                 <div className="text-slate-400">출장자 미등록</div>
               ) : (
                 perMemberPayouts.map((p) => (
-                  <div key={p.member.id} className="flex justify-between border-b border-slate-100 pb-1">
+                  <div key={p.member.id} className="flex justify-between items-center border-b border-slate-100 pb-1">
                     <span>
                       {p.member.nameKr} ({p.member.rank})
+                      {payoutMode === 'consolidated' && p.isRep && (
+                        <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">
+                          대표수령
+                        </span>
+                      )}
+                      {payoutMode === 'consolidated' && !p.isRep && (
+                        <span
+                          className={`ml-1 text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                            p.distribution.distributed
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-amber-50 text-amber-800'
+                          }`}
+                        >
+                          {p.distribution.distributed ? '배분완료' : '배분대기'}
+                        </span>
+                      )}
                     </span>
-                    <strong className="text-emerald-800">{formatKrw(p.totalPayoutKrw)}</strong>
+                    <strong className="text-emerald-800">{formatKrw(p.payoutAmountKrw)}</strong>
                   </div>
                 ))
               )}
@@ -893,126 +1201,458 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
         </div>
       )}
 
-      {/* 4. 직급별 제수당 산정표 */}
+      {/* 4. 직급별 제수당 산정표 (QHSEI-030) */}
       {sub === 'allowances' && (
         <div className="space-y-4 no-print">
           <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                직급별 제수당 자동 산정 · 지역등급: {REGION_GRADE_LABELS[bundle.trip.regionGrade]}
+                직급별 제수당 자동 산정 · {REGION_GRADE_LABELS[bundle.trip.regionGrade]}
               </h3>
               <p className="text-slate-500 mt-0.5">
-                [회사 기준표]의 직급별 단가와 출장 기간을 기준으로 자동 산정됩니다. 법인카드 식대/숙박 결제 시 차감 일수를 조정하세요.
+                QHSEI-030 기준표의 직급별 단가와 출장 기간을 기준으로 자동 산정됩니다. 해외 숙박·식비는 한도 내 실비 정산이며 제수당(일당)이 정액 지급됩니다.
               </p>
             </div>
-            <button
-              onClick={() => void handleRecalcAllowances()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-700 text-white font-semibold hover:bg-indigo-800"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              회사 기준표로 재계산
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {bundle.trip.regionGrade !== 'domestic' && (
+                <button
+                  type="button"
+                  onClick={() => void handleFetchAllowanceUsdRate()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 font-semibold hover:bg-blue-100"
+                >
+                  USD 최신 환율 일괄 적용
+                </button>
+              )}
+              <button
+                onClick={() => void handleRecalcAllowances()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-700 text-white font-semibold hover:bg-indigo-800"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                회사 기준표로 재계산
+              </button>
+            </div>
           </div>
+          {rateMsg && (
+            <div className="text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+              {rateMsg}
+            </div>
+          )}
 
           <div className="space-y-3">
-            {bundle.allowances.map((a) => (
-              <div key={a.id} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold text-slate-900">{memberName(a.tripMemberId)}</span>
-                    <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 font-semibold">
-                      {a.nightsCount}박 {a.daysCount}일 · {a.currency} (환율 {a.exchangeRate})
-                    </span>
+            {bundle.allowances.map((a) => {
+              const member = bundle.members.find((m) => m.id === a.tripMemberId);
+              const pol = member ? findMatchingPolicy(policies, member.rank, bundle.trip.regionGrade) : undefined;
+              return (
+                <div key={a.id} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold text-slate-900">{memberName(a.tripMemberId)}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 font-semibold">
+                        {a.nightsCount}박 {a.daysCount}일 · {a.currency} (환율 {a.exchangeRate})
+                      </span>
+                      {pol && (
+                        <span className="text-[11px] text-slate-500">
+                          실비 한도: 숙박{' '}
+                          {pol.lodgingAllowance > 0 ? `${formatCurrency(pol.lodgingAllowance, pol.currency)}/박` : '무제한'} · 식비{' '}
+                          {pol.mealAllowance > 0 ? `${formatCurrency(pol.mealAllowance, pol.currency)}/일` : '무제한'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-base font-extrabold text-indigo-900">{formatKrw(a.totalKrw)}</div>
                   </div>
-                  <div className="text-base font-extrabold text-indigo-900">{formatKrw(a.totalKrw)}</div>
+                  <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5">
+                    <div>
+                      <label className="text-[11px] text-slate-500">제수당/일비 ({a.currency}/일)</label>
+                      <input
+                        type="number"
+                        value={a.dailyUnit}
+                        onChange={(e) => void handleUpdateAllowance(a.id, { dailyUnit: Number(e.target.value) || 0 })}
+                        className="w-full px-2 py-1 border border-slate-300 rounded"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-500">식비 정액 ({a.currency}/일)</label>
+                      <input
+                        type="number"
+                        value={a.mealUnit}
+                        onChange={(e) => void handleUpdateAllowance(a.id, { mealUnit: Number(e.target.value) || 0 })}
+                        className="w-full px-2 py-1 border border-slate-300 rounded"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-500">숙박 정액 ({a.currency}/박)</label>
+                      <input
+                        type="number"
+                        value={a.lodgingUnit}
+                        onChange={(e) => void handleUpdateAllowance(a.id, { lodgingUnit: Number(e.target.value) || 0 })}
+                        className="w-full px-2 py-1 border border-slate-300 rounded"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-500">준비금 ({a.currency})</label>
+                      <input
+                        type="number"
+                        value={a.prepAmount}
+                        onChange={(e) => void handleUpdateAllowance(a.id, { prepAmount: Number(e.target.value) || 0 })}
+                        className="w-full px-2 py-1 border border-slate-300 rounded"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-500">식비 차감일수</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={a.daysCount}
+                        value={a.deductedMealDays}
+                        onChange={(e) => void handleUpdateAllowance(a.id, { deductedMealDays: Number(e.target.value) || 0 })}
+                        className="w-full px-2 py-1 border border-slate-300 rounded"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-500">적용 환율 (KRW)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={a.exchangeRate}
+                        onChange={(e) => void handleUpdateAllowance(a.id, { exchangeRate: Number(e.target.value) || 1 })}
+                        className="w-full px-2 py-1 border border-slate-300 rounded"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="text-[11px] text-slate-500">수동 가감액 (KRW, 음수 가능)</label>
+                      <input
+                        type="number"
+                        value={a.manualAdjustmentKrw}
+                        onChange={(e) =>
+                          void handleUpdateAllowance(a.id, { manualAdjustmentKrw: Number(e.target.value) || 0 })
+                        }
+                        className="w-full px-2 py-1 border border-slate-300 rounded"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="text-[11px] text-slate-500">조정/규정 사유 메모</label>
+                      <input
+                        value={a.adjustmentReason}
+                        onChange={(e) => void handleUpdateAllowance(a.id, { adjustmentReason: e.target.value })}
+                        className="w-full px-2 py-1 border border-slate-300 rounded"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5">
-                  <div>
-                    <label className="text-[11px] text-slate-500">일비 단가 ({a.currency}/일)</label>
-                    <input
-                      type="number"
-                      value={a.dailyUnit}
-                      onChange={(e) => void handleUpdateAllowance(a.id, { dailyUnit: Number(e.target.value) || 0 })}
-                      className="w-full px-2 py-1 border border-slate-300 rounded"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500">식비 단가 ({a.currency}/일)</label>
-                    <input
-                      type="number"
-                      value={a.mealUnit}
-                      onChange={(e) => void handleUpdateAllowance(a.id, { mealUnit: Number(e.target.value) || 0 })}
-                      className="w-full px-2 py-1 border border-slate-300 rounded"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500">숙박 정액 ({a.currency}/박)</label>
-                    <input
-                      type="number"
-                      value={a.lodgingUnit}
-                      onChange={(e) => void handleUpdateAllowance(a.id, { lodgingUnit: Number(e.target.value) || 0 })}
-                      className="w-full px-2 py-1 border border-slate-300 rounded"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500">준비금 ({a.currency})</label>
-                    <input
-                      type="number"
-                      value={a.prepAmount}
-                      onChange={(e) => void handleUpdateAllowance(a.id, { prepAmount: Number(e.target.value) || 0 })}
-                      className="w-full px-2 py-1 border border-slate-300 rounded"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500">식비 차감일수 (법인식대 등)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={a.daysCount}
-                      value={a.deductedMealDays}
-                      onChange={(e) => void handleUpdateAllowance(a.id, { deductedMealDays: Number(e.target.value) || 0 })}
-                      className="w-full px-2 py-1 border border-slate-300 rounded"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500">적용 환율 (KRW)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={a.exchangeRate}
-                      onChange={(e) => void handleUpdateAllowance(a.id, { exchangeRate: Number(e.target.value) || 1 })}
-                      className="w-full px-2 py-1 border border-slate-300 rounded"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div>
-                    <label className="text-[11px] text-slate-500">수동 가감액 (KRW, 음수 가능)</label>
-                    <input
-                      type="number"
-                      value={a.manualAdjustmentKrw}
-                      onChange={(e) =>
-                        void handleUpdateAllowance(a.id, { manualAdjustmentKrw: Number(e.target.value) || 0 })
-                      }
-                      className="w-full px-2 py-1 border border-slate-300 rounded"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="text-[11px] text-slate-500">조정/규정 사유 메모</label>
-                    <input
-                      value={a.adjustmentReason}
-                      onChange={(e) => void handleUpdateAllowance(a.id, { adjustmentReason: e.target.value })}
-                      className="w-full px-2 py-1 border border-slate-300 rounded"
-                    />
-                  </div>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
 
-      {/* 5. A4 증빙서류 출력 (법인카드 / 개인+제수당 / 통합) */}
+      {/* 4.5. 다수 출장자 일괄 정산 · 대표자 수령 후 배분 관리 */}
+      {sub === 'consolidated' && (
+        <div className="space-y-4 no-print text-xs">
+          {/* 수령 방식 선택 카드 */}
+          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Users className="w-4 h-4 text-emerald-700" />
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">경비 정산 수령 및 출장자별 배분 방식</h3>
+                  <p className="text-[11px] text-slate-500">
+                    여러 명이 함께 출장 가는 경우, 대표자가 회사에서 일괄 정산·수령한 뒤 출장자별로 나눠주는 정산 흐름을 관리합니다.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => void updateSettlementMeta({ payoutMode: 'individual' })}
+                className={`p-3 rounded-xl border text-left transition ${
+                  payoutMode === 'individual'
+                    ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-200'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
+              >
+                <div className="font-bold text-slate-900">① 개별 정산 · 각자 수령</div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  회사가 출장자 개인 계좌로 실비 및 제수당을 각각 직접 지급하는 일반 방식
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void updateSettlementMeta({
+                    payoutMode: 'consolidated',
+                    representativeMemberId: settlementMeta.representativeMemberId || repMember?.id || '',
+                  })
+                }
+                className={`p-3 rounded-xl border text-left transition ${
+                  payoutMode === 'consolidated'
+                    ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-200'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
+              >
+                <div className="font-bold text-emerald-950">② 대표자 일괄 정산 · 수령 후 배분</div>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  대표 수령인(예: 부장)이 전체 경비를 일괄 청구·수령한 뒤 동행 출장자별 몫을 정산·송금
+                </p>
+              </button>
+            </div>
+
+            {payoutMode === 'consolidated' && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">대표 수령인 (출장자 선택)</label>
+                  <select
+                    value={repMember?.id || ''}
+                    onChange={(e) => {
+                      const picked = bundle.members.find((m) => m.id === e.target.value);
+                      void updateSettlementMeta({
+                        representativeMemberId: e.target.value,
+                        representativeName: picked ? `${picked.nameKr}${picked.rank ? ` ${picked.rank}` : ''}` : '',
+                      });
+                    }}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-semibold"
+                  >
+                    {bundle.members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.nameKr} ({m.rank || '직급 미지정'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">정산서(AD-023) 수령인 표기명</label>
+                  <input
+                    value={settlementMeta.representativeName ?? repDisplayName}
+                    onChange={(e) => void updateSettlementMeta({ representativeName: e.target.value })}
+                    placeholder="예: 홍길동 부장"
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">복귀일 환율 기준일 (AD-023)</label>
+                  <input
+                    type="date"
+                    value={settlementMeta.returnExchangeRateDate || bundle.trip.endDate}
+                    onChange={(e) => void updateSettlementMeta({ returnExchangeRateDate: e.target.value })}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 1단계: 회사 → 대표 수령인 일괄 수령 현황 */}
+          {payoutMode === 'consolidated' && (
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-emerald-950 text-sm">
+                  1단계 · 회사 → 대표 수령인({repDisplayName}) 일괄 수령 현황
+                </div>
+                <label className="inline-flex items-center gap-1.5 font-bold text-emerald-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settlementMeta.companyReceived)}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      void updateSettlementMeta({
+                        companyReceived: checked,
+                        companyReceivedDate: checked
+                          ? settlementMeta.companyReceivedDate || new Date().toISOString().slice(0, 10)
+                          : '',
+                        companyReceivedAmountKrw: checked
+                          ? settlementMeta.companyReceivedAmountKrw || netCompanyPayout
+                          : undefined,
+                      });
+                    }}
+                    className="w-4 h-4 accent-emerald-700"
+                  />
+                  회사 일괄 수령(입금) 완료
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="bg-white rounded-lg border border-emerald-200 p-2.5">
+                  <div className="text-[11px] text-slate-500">① 경비정산 총액</div>
+                  <div className="text-sm font-extrabold text-slate-900 mt-0.5">{formatKrw(grandTotal)}</div>
+                </div>
+                <div className="bg-white rounded-lg border border-emerald-200 p-2.5">
+                  <div className="text-[11px] text-slate-500">② 법인카드 + ③ 가지급금</div>
+                  <div className="text-sm font-bold text-slate-700 mt-0.5">
+                    -{formatKrw(corpTotal + (bundle.trip.advancePaymentKrw || 0))}
+                  </div>
+                </div>
+                <div className="bg-white rounded-lg border border-emerald-300 p-2.5">
+                  <div className="text-[11px] text-emerald-800 font-semibold">대표 일괄 수령 예정액 (①-②-③)</div>
+                  <div className="text-base font-extrabold text-emerald-900 mt-0.5">{formatKrw(netCompanyPayout)}</div>
+                </div>
+                <div className="bg-white rounded-lg border border-emerald-200 p-2.5">
+                  <div className="text-[11px] text-slate-500">실제 일괄 수령액 (환율차액 반영)</div>
+                  <input
+                    type="number"
+                    value={settlementMeta.companyReceivedAmountKrw ?? netCompanyPayout}
+                    onChange={(e) =>
+                      void updateSettlementMeta({ companyReceivedAmountKrw: Number(e.target.value) || 0 })
+                    }
+                    className="w-full mt-0.5 px-2 py-0.5 border border-slate-300 rounded font-bold text-right text-emerald-900"
+                  />
+                </div>
+              </div>
+
+              {settlementMeta.companyReceived && (
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-emerald-900">
+                  <span className="inline-flex items-center gap-1 font-bold">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> 회사 일괄 수령일:
+                  </span>
+                  <input
+                    type="date"
+                    value={settlementMeta.companyReceivedDate || ''}
+                    onChange={(e) => void updateSettlementMeta({ companyReceivedDate: e.target.value })}
+                    className="px-2 py-1 border border-emerald-300 rounded bg-white"
+                  />
+                  {settlementMeta.companyReceivedAmountKrw !== undefined &&
+                    settlementMeta.companyReceivedAmountKrw !== netCompanyPayout && (
+                      <span className="text-amber-800 font-semibold">
+                        예정액 대비 차액: {formatKrw(settlementMeta.companyReceivedAmountKrw - netCompanyPayout)}
+                      </span>
+                    )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 2단계: 출장자별 배분 명세표 (대표자 → 각 동행자 나눠주기 체크리스트) */}
+          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  {payoutMode === 'consolidated'
+                    ? `2단계 · 대표 수령인(${repDisplayName}) → 출장자별 배분(나눠주기) 내역`
+                    : '출장자별 개인 지급 명세 (실비 환급 + 직급별 제수당)'}
+                </h3>
+                {payoutMode === 'consolidated' && (
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    동행자 배분 대상 총액 <strong>{formatKrw(companionTotalToDistribute)}</strong> · 배분 완료{' '}
+                    <strong className="text-emerald-700">{formatKrw(companionDistributedTotal)}</strong> · 미배분 잔액{' '}
+                    <strong className={companionRemainingKrw > 0 ? 'text-amber-700' : 'text-emerald-700'}>
+                      {formatKrw(companionRemainingKrw)} ({companionPendingCount}명)
+                    </strong>
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {unassignedPersonalKrw > 0 && (
+              <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-[11px] text-amber-900">
+                지출자가 지정되지 않은 개인 실비 <strong>{formatKrw(unassignedPersonalKrw)}</strong>이 있습니다. [개인 실비·환급] 탭에서 지출자를 선택해 주세요.
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                  <tr>
+                    <th className="px-3 py-2">출장자 (직급)</th>
+                    <th className="px-3 py-2 text-right">개인 실비</th>
+                    <th className="px-3 py-2 text-right">직급별 제수당</th>
+                    <th className="px-3 py-2 text-right">배분/지급액 (KRW)</th>
+                    {payoutMode === 'consolidated' && (
+                      <>
+                        <th className="px-3 py-2 text-center">배분 완료</th>
+                        <th className="px-3 py-2">배분일 / 메모 (계좌이체·현금 등)</th>
+                      </>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {perMemberPayouts.map((p) => (
+                    <tr key={p.member.id} className={p.isRep && payoutMode === 'consolidated' ? 'bg-emerald-50/40' : ''}>
+                      <td className="px-3 py-2.5 font-semibold text-slate-900 whitespace-nowrap">
+                        {p.member.nameKr} ({p.member.rank || '미지정'})
+                        {payoutMode === 'consolidated' && p.isRep && (
+                          <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">
+                            대표 수령인 (본인분)
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">{formatKrw(p.personalRealKrw)}</td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">{formatKrw(p.allowanceKrw)}</td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                        {payoutMode === 'consolidated' ? (
+                          <input
+                            type="number"
+                            value={p.payoutAmountKrw}
+                            onChange={(e) =>
+                              void updateMemberDistribution(p.member.id, {
+                                distributedAmountKrw: Number(e.target.value) || 0,
+                              })
+                            }
+                            className="w-28 px-2 py-1 border border-slate-300 rounded text-right font-bold text-emerald-900"
+                          />
+                        ) : (
+                          <strong className="text-emerald-800">{formatKrw(p.totalPayoutKrw)}</strong>
+                        )}
+                      </td>
+                      {payoutMode === 'consolidated' && (
+                        <>
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                            {p.isRep ? (
+                              <span className="text-[11px] font-semibold text-emerald-700">본인 수령</span>
+                            ) : (
+                              <label className="inline-flex items-center gap-1 cursor-pointer font-semibold">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(p.distribution.distributed)}
+                                  onChange={(e) =>
+                                    void updateMemberDistribution(p.member.id, {
+                                      distributed: e.target.checked,
+                                      distributedDate: e.target.checked
+                                        ? p.distribution.distributedDate || new Date().toISOString().slice(0, 10)
+                                        : '',
+                                    })
+                                  }
+                                  className="w-4 h-4 accent-emerald-700"
+                                />
+                                {p.distribution.distributed ? '완료' : '대기'}
+                              </label>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex items-center gap-1.5">
+                              {!p.isRep && (
+                                <input
+                                  type="date"
+                                  value={p.distribution.distributedDate || ''}
+                                  onChange={(e) =>
+                                    void updateMemberDistribution(p.member.id, { distributedDate: e.target.value })
+                                  }
+                                  className="px-2 py-1 border border-slate-300 rounded text-[11px]"
+                                />
+                              )}
+                              <input
+                                value={p.distribution.note || ''}
+                                onChange={(e) =>
+                                  void updateMemberDistribution(p.member.id, { note: e.target.value })
+                                }
+                                placeholder={p.isRep ? '본인 몫 보유 메모' : '예: 계좌이체 완료, 현금 전달'}
+                                className="flex-1 min-w-[140px] px-2 py-1 border border-slate-300 rounded text-[11px]"
+                              />
+                            </div>
+                          </td>
+                        </>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. A4 증빙서류 출력 (법인카드 / 개인+제수당 / 통합 · AD-023 기준 반영) */}
       {sub === 'print' && (
         <div className="space-y-4">
           <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 no-print">
@@ -1021,7 +1661,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
               {[
                 { id: 'corp', label: '① 법인카드 정산서 + 영수증 철' },
                 { id: 'personal', label: '② 개인 실비·제수당 지급 신청서 + 영수증 철' },
-                { id: 'all', label: '③ 통합 출장 경비 정산서' },
+                { id: 'all', label: '③ 통합 출장 경비 정산서 (AD-023)' },
               ].map((opt) => (
                 <button
                   key={opt.id}
@@ -1059,35 +1699,49 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                     ? '출장 법인카드 사용내역 정산서'
                     : printMode === 'personal'
                       ? '출장 개인경비(실비) 및 제수당 지급 신청서'
-                      : '출장 경비 통합 정산서'}
+                      : '출 장 경 비 정 산 서 (AD-023)'}
                 </h2>
                 <p className="text-slate-600 mt-1">
                   출장명: <strong>{bundle.trip.title}</strong> ({bundle.trip.startDate} ~ {bundle.trip.endDate}) · 인원 {bundle.members.length}명
                 </p>
+                {payoutMode === 'consolidated' && (printMode === 'personal' || printMode === 'all') && (
+                  <p className="text-emerald-900 font-bold mt-1">
+                    ■ 수령인 (대표 일괄 수령 후 배분): {repDisplayName}
+                    {settlementMeta.returnExchangeRateDate ? ` · 환율 기준일: ${settlementMeta.returnExchangeRateDate}` : ''}
+                  </p>
+                )}
               </div>
-              <div className="text-right text-[11px] text-slate-500">출력일: {new Date().toISOString().slice(0, 10)}</div>
+              <div className="text-right text-[11px] text-slate-500">
+                <div>출력일: {new Date().toISOString().slice(0, 10)}</div>
+                <div className="font-semibold text-slate-700">HI AIR KOREA · QHSEI-030</div>
+              </div>
             </div>
 
-            {/* 요약 총괄표 */}
+            {/* AD-023 요약 총괄표 (①경비정산 총액 / ②법인카드 / ③가지급금 / ①-②-③ = 실 수령액) */}
             <table className="w-full border-collapse border border-slate-300">
               <thead className="bg-slate-100">
                 <tr>
+                  {printMode === 'all' && <th className="border border-slate-300 px-3 py-2 bg-slate-200">① 경비정산 총액</th>}
                   {(printMode === 'corp' || printMode === 'all') && (
-                    <th className="border border-slate-300 px-3 py-2">법인카드 사용 합계</th>
+                    <th className="border border-slate-300 px-3 py-2">② 법인카드 사용액</th>
                   )}
                   {(printMode === 'personal' || printMode === 'all') && (
                     <>
                       <th className="border border-slate-300 px-3 py-2">개인 실비(카드/현금)</th>
                       <th className="border border-slate-300 px-3 py-2">직급별 제수당 합계</th>
-                      <th className="border border-slate-300 px-3 py-2">가지급금 차감</th>
-                      <th className="border border-slate-300 px-3 py-2 bg-emerald-50">회사 지급(환급) 총액</th>
+                      <th className="border border-slate-300 px-3 py-2">③ 가지급금 차감</th>
+                      <th className="border border-slate-300 px-3 py-2 bg-emerald-50">
+                        {payoutMode === 'consolidated' ? '①-②-③ 대표 일괄 수령액' : '①-②-③ 실 지급(수령)액'}
+                      </th>
                     </>
                   )}
-                  {printMode === 'all' && <th className="border border-slate-300 px-3 py-2 bg-slate-200">출장 총 경비</th>}
                 </tr>
               </thead>
               <tbody className="text-center font-bold text-sm">
                 <tr>
+                  {printMode === 'all' && (
+                    <td className="border border-slate-300 px-3 py-2 bg-slate-100">{formatKrw(grandTotal)}</td>
+                  )}
                   {(printMode === 'corp' || printMode === 'all') && (
                     <td className="border border-slate-300 px-3 py-2">{formatKrw(corpTotal)}</td>
                   )}
@@ -1101,17 +1755,18 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                       </td>
                     </>
                   )}
-                  {printMode === 'all' && (
-                    <td className="border border-slate-300 px-3 py-2 bg-slate-100">{formatKrw(grandTotal)}</td>
-                  )}
                 </tr>
               </tbody>
             </table>
 
-            {/* 출장자별 지급 요약 (개인/통합 모드) */}
+            {/* 출장자별 지급/배분 요약 (개인/통합 모드) */}
             {(printMode === 'personal' || printMode === 'all') && perMemberPayouts.length > 0 && (
               <div className="print-avoid-break">
-                <h3 className="font-bold text-slate-900 mb-1.5">■ 출장자별 개인 지급(환급+제수당) 합계</h3>
+                <h3 className="font-bold text-slate-900 mb-1.5">
+                  {payoutMode === 'consolidated'
+                    ? `■ 출장자별 배분 명세표 (일괄 수령인: ${repDisplayName} → 각 출장자 배분)`
+                    : '■ 출장자별 개인 지급(환급+제수당) 합계'}
+                </h3>
                 <table className="w-full border-collapse border border-slate-300 text-[11px]">
                   <thead className="bg-slate-50">
                     <tr>
@@ -1119,7 +1774,12 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                       <th className="border border-slate-300 px-2 py-1.5">소속</th>
                       <th className="border border-slate-300 px-2 py-1.5 text-right">개인 실비 환급</th>
                       <th className="border border-slate-300 px-2 py-1.5 text-right">직급별 제수당</th>
-                      <th className="border border-slate-300 px-2 py-1.5 text-right bg-emerald-50">개인 지급 총액</th>
+                      <th className="border border-slate-300 px-2 py-1.5 text-right bg-emerald-50">
+                        {payoutMode === 'consolidated' ? '배분 금액' : '개인 지급 총액'}
+                      </th>
+                      {payoutMode === 'consolidated' && (
+                        <th className="border border-slate-300 px-2 py-1.5 text-center">배분 상태 / 수령 확인</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
@@ -1127,17 +1787,30 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                       <tr key={p.member.id}>
                         <td className="border border-slate-300 px-2 py-1.5 font-semibold">
                           {p.member.nameKr} ({p.member.rank})
+                          {payoutMode === 'consolidated' && p.isRep ? ' [대표 수령인]' : ''}
                         </td>
                         <td className="border border-slate-300 px-2 py-1.5">{p.member.department}</td>
                         <td className="border border-slate-300 px-2 py-1.5 text-right">{formatKrw(p.personalRealKrw)}</td>
                         <td className="border border-slate-300 px-2 py-1.5 text-right">{formatKrw(p.allowanceKrw)}</td>
                         <td className="border border-slate-300 px-2 py-1.5 text-right font-bold bg-emerald-50">
-                          {formatKrw(p.totalPayoutKrw)}
+                          {formatKrw(p.payoutAmountKrw)}
                         </td>
+                        {payoutMode === 'consolidated' && (
+                          <td className="border border-slate-300 px-2 py-1.5 text-center">
+                            {p.isRep
+                              ? '대표 본인 수령'
+                              : p.distribution.distributed
+                                ? `배분완료 (${p.distribution.distributedDate || '-'}) ${p.distribution.note || ''}`
+                                : '미배분 (인)'}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
                 </table>
+                <div className="mt-2 text-[10px] text-slate-500">
+                  ※ QHSEI-030 / AD-023 위임전결 기준: 해외출장 회장님 결재(복귀 후 5일 이내 출장보고서 첨부) · 국내출장 50만원 이하 사장님 / 50만원 초과 회장님 · 경비정산 총액은 출장 복귀일 환율 일괄적용
+                </div>
               </div>
             )}
 

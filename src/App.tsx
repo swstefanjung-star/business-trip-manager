@@ -26,10 +26,15 @@ import {
 } from './services/storage/localDb';
 import { getSupabaseClient, isSupabaseConfigured } from './services/storage/supabaseClient';
 import {
+  deleteDirectoryFromSupabase,
+  deletePolicyFromSupabase,
   pullAllFromSupabase,
   purgeTripFromSupabase,
   pushFullTripToSupabase,
+  syncDirectoryToSupabase,
+  syncPolicyToSupabase,
 } from './services/storage/supabaseSync';
+import { DEFAULT_ALLOWANCE_POLICIES, buildAutoAllowanceForMember } from './utils/allowanceCalc';
 import { getCollectionEmail } from './utils/emailParser';
 import { isElectronDesktop } from './utils/archivePackage';
 import { uid } from './utils/format';
@@ -46,6 +51,7 @@ type NavView = 'trips' | 'calendar' | 'policies' | 'archive' | 'cloud';
 
 const DEMO_DIR_IDS = new Set(['dir-1', 'dir-2', 'dir-3']);
 const DEMO_DIR_NAMES = new Set(['김민수', '이지연', '박준호']);
+const LEGACY_POLICY_PREFIXES = ['pol-exec-', 'pol-mgr-', 'pol-lead-', 'pol-staff-', 'pol-jr-'];
 
 export function App() {
   const [nav, setNav] = useState<NavView>('trips');
@@ -90,7 +96,10 @@ export function App() {
   };
 
   const loadAll = useCallback(async () => {
-    const demoCleaned = await getMeta<boolean>('demo_cleaned_v2');
+    const [demoCleaned, qhseiMigrated] = await Promise.all([
+      getMeta<boolean>('demo_cleaned_v2'),
+      getMeta<boolean>('qhsei030_r6_v1'),
+    ]);
     const [existingTrips, existingPolicies, existingDir, existingArchives] = await Promise.all([
       listTripBundles(),
       listAllowancePolicies(),
@@ -99,6 +108,7 @@ export function App() {
     ]);
 
     let finalTrips = existingTrips;
+    let finalPolicies = existingPolicies;
     let finalDir = existingDir;
 
     // 기존에 자동 생성됐던 도쿄 샘플 출장 및 가상 주소록 1회 자동 삭제
@@ -127,9 +137,31 @@ export function App() {
       }
     }
 
+    // 기존 샘플 제수당 기준표 → 하이에어코리아 QHSEI-030(R6) 공식 기준표로 1회 업그레이드
+    if (!qhseiMigrated) {
+      let polChanged = false;
+      for (const p of existingPolicies) {
+        if (LEGACY_POLICY_PREFIXES.some((prefix) => p.id.startsWith(prefix))) {
+          await deleteAllowancePolicy(p.id);
+          polChanged = true;
+        }
+      }
+      const existingIds = new Set(existingPolicies.map((p) => p.id));
+      for (const defPol of DEFAULT_ALLOWANCE_POLICIES) {
+        if (!existingIds.has(defPol.id)) {
+          await saveAllowancePolicy(defPol);
+          polChanged = true;
+        }
+      }
+      await setMeta('qhsei030_r6_v1', true);
+      if (polChanged) {
+        finalPolicies = await listAllowancePolicies();
+      }
+    }
+
     const stats = await computeStorageUsage();
     setBundles(finalTrips);
-    setPolicies(existingPolicies);
+    setPolicies(finalPolicies);
     setDirectory(finalDir);
     setArchives(existingArchives);
     setUsage(stats);
@@ -525,19 +557,80 @@ export function App() {
             directory={directory}
             onSavePolicy={async (p) => {
               await saveAllowancePolicy(p);
+              if (signedInEmail) void syncPolicyToSupabase(p);
               setPolicies(await listAllowancePolicies());
             }}
             onDeletePolicy={async (id) => {
               await deleteAllowancePolicy(id);
+              if (signedInEmail) void deletePolicyFromSupabase(id);
+              setPolicies(await listAllowancePolicies());
+            }}
+            onResetPoliciesToOfficial={async () => {
+              const cur = await listAllowancePolicies();
+              for (const p of cur) {
+                await deleteAllowancePolicy(p.id);
+                if (signedInEmail) void deletePolicyFromSupabase(p.id);
+              }
+              for (const p of DEFAULT_ALLOWANCE_POLICIES) {
+                await saveAllowancePolicy(p);
+                if (signedInEmail) void syncPolicyToSupabase(p);
+              }
               setPolicies(await listAllowancePolicies());
             }}
             onSaveDirectory={async (entry) => {
               await saveMemberDirectoryEntry(entry);
+              if (signedInEmail) void syncDirectoryToSupabase(entry);
               setDirectory(await listMemberDirectory());
             }}
             onDeleteDirectory={async (id) => {
               await deleteMemberDirectoryEntry(id);
+              if (signedInEmail) void deleteDirectoryFromSupabase(id);
               setDirectory(await listMemberDirectory());
+            }}
+            onPromoteDirectoryMember={async (entry, newRank, updatePreparingTrips) => {
+              const updatedEntry: MemberDirectoryEntry = { ...entry, rank: newRank };
+              await saveMemberDirectoryEntry(updatedEntry);
+              if (signedInEmail) void syncDirectoryToSupabase(updatedEntry);
+              setDirectory(await listMemberDirectory());
+
+              let updatedTrips = 0;
+              if (updatePreparingTrips) {
+                const currentPolicies = await listAllowancePolicies();
+                const allBundles = await listTripBundles();
+                for (const b of allBundles) {
+                  // QHSEI-030 4.3: 출발 전(준비중) 출장에만 새 직급 및 제수당 반영
+                  if (b.trip.status !== 'preparing') continue;
+                  const hasTarget = b.members.some(
+                    (m) => m.directoryId === entry.id || m.nameKr === entry.nameKr
+                  );
+                  if (!hasTarget) continue;
+
+                  const nextMembers = b.members.map((m) =>
+                    m.directoryId === entry.id || m.nameKr === entry.nameKr ? { ...m, rank: newRank } : m
+                  );
+                  const nextAllowances = nextMembers.map((m) => {
+                    const existingAllow = b.allowances.find((a) => a.tripMemberId === m.id);
+                    return buildAutoAllowanceForMember(b.trip, m, currentPolicies, existingAllow);
+                  });
+                  const isApplicant =
+                    !b.application.applicantName || b.application.applicantName === entry.nameKr;
+                  const nextBundle: TripBundle = {
+                    ...b,
+                    members: nextMembers,
+                    allowances: nextAllowances,
+                    application: isApplicant
+                      ? { ...b.application, applicantRank: newRank }
+                      : b.application,
+                  };
+                  await saveTripBundle(nextBundle);
+                  if (signedInEmail) void pushFullTripToSupabase(nextBundle);
+                  updatedTrips++;
+                }
+                if (updatedTrips > 0) {
+                  await loadAll();
+                }
+              }
+              return updatedTrips;
             }}
           />
         ) : nav === 'archive' ? (
