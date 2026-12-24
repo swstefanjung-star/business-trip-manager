@@ -44,6 +44,7 @@ import { fetchFreeExchangeRateToKrw } from '../../utils/exchangeRate';
 import { calcTripDaysNights, formatBytes, formatCurrency, formatKrw, uid } from '../../utils/format';
 import { compressImageFile } from '../../utils/imageCompress';
 import { getSavedMileageRateKrw } from '../settings/PoliciesAndDirectoryView';
+import { ErpSettlementForm } from './ErpSettlementForm';
 
 interface Props {
   bundle: TripBundle;
@@ -64,7 +65,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
   onChangeBundle,
   onPreviewFile,
 }) => {
-  const [sub, setSub] = useState<'all' | 'corp' | 'personal' | 'allowances' | 'consolidated' | 'print'>('all');
+  const [sub, setSub] = useState<'all' | 'corp' | 'personal' | 'allowances' | 'consolidated' | 'erp' | 'print'>('all');
   const [memberFilter, setMemberFilter] = useState<string>('all');
   const [printMode, setPrintMode] = useState<'corp' | 'personal' | 'all'>('personal');
   const [gridCols, setGridCols] = useState<2 | 4>(4);
@@ -667,6 +668,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                   ? `일괄 수령·배분 (${bundle.members.length}명 · 대표)`
                   : `일괄 수령·배분`,
             },
+            { id: 'erp', label: 'ERP 정산서 (hiair)' },
             { id: 'print', label: '증빙서류 A4 출력 (AD-023)' },
           ].map((t) => (
             <button
@@ -678,10 +680,14 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                     ? 'bg-slate-900 text-white'
                     : t.id === 'consolidated'
                       ? 'bg-emerald-700 text-white'
-                      : 'bg-blue-700 text-white'
+                      : t.id === 'erp'
+                        ? 'bg-indigo-700 text-white'
+                        : 'bg-blue-700 text-white'
                   : t.id === 'consolidated' && payoutMode === 'consolidated'
                     ? 'bg-emerald-50 border border-emerald-300 text-emerald-900 hover:bg-emerald-100'
-                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                    : t.id === 'erp'
+                      ? 'bg-indigo-50 border border-indigo-200 text-indigo-900 hover:bg-indigo-100'
+                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
               }`}
             >
               {t.label}
@@ -947,7 +953,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
             {form.settlementType === 'corporate_card' && (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-slate-50 p-2.5 rounded-lg">
                 <input
-                  placeholder="법인카드 별칭/뒷4자리 (예: 법인 #4821)"
+                  placeholder="법인카드 번호/별칭 (ERP 카드번호 연동 · 개인결제는 자동 미사용)"
                   value={form.cardLabel}
                   onChange={(e) => setForm({ ...form, cardLabel: e.target.value })}
                   className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
@@ -1652,7 +1658,16 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
         </div>
       )}
 
-      {/* 5. A4 증빙서류 출력 (법인카드 / 개인+제수당 / 통합 · AD-023 기준 반영) */}
+      {/* 5. 회사 ERP (출장경비정산서_hiair) 49개 컬럼 · 4구분 요약 · 세부내역 연동 */}
+      {sub === 'erp' && (
+        <ErpSettlementForm
+          bundle={bundle}
+          onChangeBundle={onChangeBundle}
+          onGoAddExpense={() => setSub('all')}
+        />
+      )}
+
+      {/* 6. A4 증빙서류 출력 (법인카드 / 개인+제수당 / 통합 · AD-023 기준 반영) */}
       {sub === 'print' && (
         <div className="space-y-4">
           <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 no-print">

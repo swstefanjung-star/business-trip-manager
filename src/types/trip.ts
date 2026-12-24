@@ -70,6 +70,64 @@ export interface MemberDistributionStatus {
   note?: string;
 }
 
+export type ErpExpenseGroup = '교통비' | '식음료대' | '숙박비' | '기타';
+
+export interface ErpSettlementMeta {
+  // ERP 상단 주요 항목 (출장경비정산서_hiair)
+  applicationNo?: string; // 신청서No
+  orderNo?: string; // 출장명령서No
+  tripTypeCode?: string; // 출장구분 (코드)
+  tripTypeName?: string; // 출장구분명 (예: 해외출장, 국내출장)
+  detailInfoCode?: string; // 상세정보 (코드)
+  detailInfoName?: string; // 상세정보명 (예: 특별지역, 일반지역)
+  authorCode?: string; // 작성자 (사번/코드)
+  authorName?: string; // 작성자명
+  authorDeptCode?: string; // 작성부서 (코드)
+  authorDeptName?: string; // 작성부서명
+  travelerCode?: string; // 출장자 (코드)
+  travelerName?: string; // 출장자명
+  travelerDeptCode?: string; // 출장부서 (코드)
+  travelerDeptName?: string; // 출장부서명
+  activityCenterCode?: string; // 활동센터 (코드)
+  activityCenterName?: string; // 활동센터명 (예: [판관]공통)
+  destination?: string; // 출장지
+  projectNo?: string; // 프로젝트번호
+  visitCompanyCode?: string; // 출장업체 (코드)
+  visitCompany?: string; // 출장업체 (명)
+  purpose?: string; // 목적
+  contentAndSchedule?: string; // 내용및일정
+  useCorpCard?: boolean; // 법인카드사용여부 (미설정 시 법인카드 지출 존재 여부로 자동 판단)
+  // 제공항목 (출장비 표 '제공항목명' 연동)
+  mealProvided?: boolean; // 식사제공
+  lodgingProvided?: boolean; // 숙박제공
+  vehicleProvided?: boolean; // 차량제공
+  // 회계 / 전표 / 추가 ERP 컬럼 (49개 전체 컬럼 대응)
+  draftDate?: string; // 작성일
+  slipNo?: string; // 전표번호
+  slipInternalCode?: string; // 전표내부코드
+  internalCode?: string; // 내부코드
+  domesticOverseasCode?: string; // 국내외구분코드
+  domesticOverseas?: string; // 국내외구분
+  currencyCode?: string; // 통화
+  currencyName?: string; // 통화명
+  exchangeRate?: number; // 환율
+  accountCode?: string; // 계정과목 (코드)
+  accountName?: string; // 계정과목명
+  vatAccountCode?: string; // 부가세계정 (코드)
+  vatAccountName?: string; // 부가세계정명
+  contraAccountCode?: string; // 상대계정 (코드)
+  contraAccountName?: string; // 상대계정명
+  managementItem?: string; // 관리항목
+  paymentRequestDate?: string; // 지급요청일
+  hasAttachment?: boolean; // 첨부파일여부
+  // 하단 출장비 4구분별 계산내역 & 세부내역 오버라이드
+  includeAllowanceInEtc?: boolean; // 직급별 제수당을 '기타' 세부내역에 포함할지 여부
+  categoryCalcNotes?: Partial<Record<ErpExpenseGroup, string>>;
+  categoryProvidedText?: Partial<Record<ErpExpenseGroup, string>>;
+  expenseRemarkOverrides?: Record<string, string>; // expense.id -> ERP 비고
+  expenseGroupOverrides?: Record<string, ErpExpenseGroup>; // expense.id -> ERP 출장비구분
+}
+
 export interface TripSettlementMeta {
   payoutMode?: 'individual' | 'consolidated'; // 개별 지급 vs 대표자 일괄 정산·수령 후 배분
   representativeMemberId?: string; // 일괄 수령 대표자 ID
@@ -79,6 +137,7 @@ export interface TripSettlementMeta {
   companyReceivedAmountKrw?: number; // 실제 일괄 수령액 (환율 차액 반영 가능)
   distributions?: Record<string, MemberDistributionStatus>; // 출장자별 배분 완료 체크
   returnExchangeRateDate?: string; // 복귀일 환율 기준일 (AD-023)
+  erp?: ErpSettlementMeta; // 회사 ERP(출장경비정산서_hiair) 연동 데이터
 }
 
 export interface MemberDirectoryEntry {
