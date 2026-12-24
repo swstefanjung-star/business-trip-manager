@@ -15,7 +15,6 @@ import {
   Pin,
   Plane,
   Plus,
-  Printer,
   Save,
   Settings2,
   ShieldAlert,
@@ -43,15 +42,14 @@ import {
 import { saveFileBlob } from '../../services/storage/localDb';
 import { buildAutoAllowanceForMember } from '../../utils/allowanceCalc';
 import {
-  calcTripDaysNights,
   checkPassportExpiryWarning,
   formatBytes,
-  formatKrw,
   maskPhone,
   maskSecret,
   uid,
 } from '../../utils/format';
 import { compressImageFile } from '../../utils/imageCompress';
+import { HiAirApplicationForm } from './HiAirApplicationForm';
 
 interface Props {
   bundle: TripBundle;
@@ -488,8 +486,6 @@ export const PreTripTab: React.FC<Props> = ({
     await onChangeBundle({ ...bundle, entryNotes: [...bundle.entryNotes, ...added] });
   };
 
-  const { days, nights } = calcTripDaysNights(bundle.trip.startDate, bundle.trip.endDate);
-  const estimatedAllowanceTotal = bundle.allowances.reduce((s, a) => s + a.totalKrw, 0);
   const checkedEntryCount = bundle.entryNotes.filter((n) => n.checked).length;
 
   return (
@@ -856,192 +852,13 @@ export const PreTripTab: React.FC<Props> = ({
         </div>
       )}
 
-      {/* 2. 출장신청서 (A4 인쇄 시 잘림 없는 전용 뷰 지원) */}
+      {/* 2. 출장신청서 (HI AIR KOREA AD-022 공식 양식) */}
       {sub === 'application' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 no-print">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-600">문서 상태:</span>
-              <select
-                value={bundle.application.status}
-                onChange={(e) =>
-                  void onChangeBundle({
-                    ...bundle,
-                    application: {
-                      ...bundle.application,
-                      status: e.target.value as 'draft' | 'completed',
-                      updatedAt: new Date().toISOString(),
-                    },
-                  })
-                }
-                className="text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="draft">작성중 (임시저장)</option>
-                <option value="completed">작성 완료</option>
-              </select>
-            </div>
-            <button
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              출장신청서 A4 인쇄 / PDF 저장
-            </button>
-          </div>
-
-          <div className="bg-white rounded-xl border border-slate-200 p-6 print-container space-y-5">
-            <div className="flex items-start justify-between border-b-2 border-slate-900 pb-3">
-              <div>
-                <h2 className="text-xl font-bold text-slate-900">출 장 신 청 서</h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  문서번호:{' '}
-                  <input
-                    value={bundle.application.documentNo}
-                    onChange={(e) =>
-                      void onChangeBundle({
-                        ...bundle,
-                        application: { ...bundle.application, documentNo: e.target.value },
-                      })
-                    }
-                    className="no-print border-b border-slate-300 px-1 text-slate-800 font-medium focus:outline-none"
-                  />
-                  <span className="hidden print-only font-medium text-slate-800">{bundle.application.documentNo}</span>
-                </p>
-              </div>
-              <table className="text-[11px] border border-slate-400 text-center">
-                <tbody>
-                  <tr className="bg-slate-50">
-                    <td className="border border-slate-400 px-3 py-1">기안</td>
-                    <td className="border border-slate-400 px-3 py-1">검토</td>
-                    <td className="border border-slate-400 px-3 py-1">승인</td>
-                  </tr>
-                  <tr>
-                    <td className="border border-slate-400 h-10 w-14" />
-                    <td className="border border-slate-400 h-10 w-14" />
-                    <td className="border border-slate-400 h-10 w-14" />
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <table className="w-full text-xs border-collapse border border-slate-300">
-              <tbody>
-                <tr>
-                  <th className="bg-slate-50 border border-slate-300 px-3 py-2 w-28 text-left">출장명</th>
-                  <td className="border border-slate-300 px-3 py-2 font-semibold" colSpan={3}>
-                    {bundle.trip.title}
-                  </td>
-                </tr>
-                <tr>
-                  <th className="bg-slate-50 border border-slate-300 px-3 py-2 text-left">출장 기간</th>
-                  <td className="border border-slate-300 px-3 py-2">
-                    {bundle.trip.startDate} ~ {bundle.trip.endDate} ({nights}박 {days}일)
-                  </td>
-                  <th className="bg-slate-50 border border-slate-300 px-3 py-2 w-28 text-left">지역 등급</th>
-                  <td className="border border-slate-300 px-3 py-2">{REGION_GRADE_LABELS[bundle.trip.regionGrade]}</td>
-                </tr>
-                <tr>
-                  <th className="bg-slate-50 border border-slate-300 px-3 py-2 text-left">방문지</th>
-                  <td className="border border-slate-300 px-3 py-2">
-                    {bundle.trip.destinationCountry} {bundle.trip.destinationCity}
-                  </td>
-                  <th className="bg-slate-50 border border-slate-300 px-3 py-2 text-left">방문 기관</th>
-                  <td className="border border-slate-300 px-3 py-2">{bundle.trip.organization || '-'}</td>
-                </tr>
-                <tr>
-                  <th className="bg-slate-50 border border-slate-300 px-3 py-2 text-left">출장 인원</th>
-                  <td className="border border-slate-300 px-3 py-2 font-semibold">총 {bundle.members.length}명</td>
-                  <th className="bg-slate-50 border border-slate-300 px-3 py-2 text-left">예상 제수당</th>
-                  <td className="border border-slate-300 px-3 py-2 font-semibold text-blue-800">
-                    {formatKrw(estimatedAllowanceTotal)}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-
-            <div>
-              <h3 className="text-xs font-bold text-slate-800 mb-1.5">1. 출장자 명단 (총 {bundle.members.length}명)</h3>
-              <table className="w-full text-xs border-collapse border border-slate-300">
-                <thead className="bg-slate-50">
-                  <tr>
-                    <th className="border border-slate-300 px-2.5 py-1.5">구분</th>
-                    <th className="border border-slate-300 px-2.5 py-1.5">성명</th>
-                    <th className="border border-slate-300 px-2.5 py-1.5">소속/부서</th>
-                    <th className="border border-slate-300 px-2.5 py-1.5">직급</th>
-                    <th className="border border-slate-300 px-2.5 py-1.5">개인연락처</th>
-                    <th className="border border-slate-300 px-2.5 py-1.5">비상연락처</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {bundle.members.map((m) => (
-                    <tr key={m.id}>
-                      <td className="border border-slate-300 px-2.5 py-1.5 text-center">{ROLE_LABELS[m.role]}</td>
-                      <td className="border border-slate-300 px-2.5 py-1.5 font-semibold">{m.nameKr}</td>
-                      <td className="border border-slate-300 px-2.5 py-1.5">{m.department}</td>
-                      <td className="border border-slate-300 px-2.5 py-1.5">{m.rank}</td>
-                      <td className="border border-slate-300 px-2.5 py-1.5">{m.phone}</td>
-                      <td className="border border-slate-300 px-2.5 py-1.5">{m.emergencyContact}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block font-bold text-slate-800 mb-1">2. 출장 목적 및 상세 업무</label>
-                <textarea
-                  rows={4}
-                  value={bundle.application.purposeDetail}
-                  onChange={(e) =>
-                    void onChangeBundle({
-                      ...bundle,
-                      application: { ...bundle.application, purposeDetail: e.target.value },
-                    })
-                  }
-                  className="no-print w-full p-2.5 border border-slate-300 rounded-lg"
-                />
-                <div className="hidden print-only whitespace-pre-wrap border border-slate-300 p-2.5 rounded">
-                  {bundle.application.purposeDetail || '-'}
-                </div>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-800 mb-1">3. 예상 주요 일정</label>
-                <textarea
-                  rows={4}
-                  value={bundle.application.expectedOutline}
-                  onChange={(e) =>
-                    void onChangeBundle({
-                      ...bundle,
-                      application: { ...bundle.application, expectedOutline: e.target.value },
-                    })
-                  }
-                  className="no-print w-full p-2.5 border border-slate-300 rounded-lg"
-                />
-                <div className="hidden print-only whitespace-pre-wrap border border-slate-300 p-2.5 rounded">
-                  {bundle.application.expectedOutline || '-'}
-                </div>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-800 mb-1">4. 비고 / 특이사항</label>
-                <textarea
-                  rows={2}
-                  value={bundle.application.remarks}
-                  onChange={(e) =>
-                    void onChangeBundle({
-                      ...bundle,
-                      application: { ...bundle.application, remarks: e.target.value },
-                    })
-                  }
-                  className="no-print w-full p-2.5 border border-slate-300 rounded-lg"
-                />
-                <div className="hidden print-only whitespace-pre-wrap border border-slate-300 p-2.5 rounded">
-                  {bundle.application.remarks || '-'}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <HiAirApplicationForm
+          bundle={bundle}
+          onChangeBundle={onChangeBundle}
+          onGoMembers={() => setSub('members')}
+        />
       )}
 
       {/* 3. 여권 관리 */}

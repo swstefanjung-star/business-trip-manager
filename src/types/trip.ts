@@ -116,6 +116,16 @@ export interface TripMember {
   notes: string;
 }
 
+export interface ApplicationItineraryRow {
+  id: string;
+  month: string;
+  day: string;
+  origin: string;
+  destination: string;
+  visitOrg: string;
+  contact: string;
+}
+
 export interface TripApplication {
   tripId: string;
   documentNo: string;
@@ -124,6 +134,21 @@ export interface TripApplication {
   remarks: string;
   status: 'draft' | 'completed';
   updatedAt: string;
+  // HI AIR KOREA AD-022 공식 출장신청서 양식 확장 필드
+  tripScope?: '해외' | '국내';
+  applicantDept?: string;
+  applicantName?: string;
+  applicantRank?: string;
+  regionDisplay?: string;
+  languageGrade?: string;
+  itineraryRows?: ApplicationItineraryRow[];
+  advanceDetail?: string;
+  advanceAmountText?: string;
+  cardCheckText?: string;
+  cashierDate?: string;
+  cashierName?: string;
+  formCode?: string;
+  companyFooter?: string;
 }
 
 export interface PassportRecord {

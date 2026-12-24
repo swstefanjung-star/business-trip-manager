@@ -94,6 +94,7 @@ create table if not exists public.trip_applications (
   expected_outline text not null default '',
   remarks text not null default '',
   status text not null default 'draft' check (status in ('draft', 'completed')),
+  form_data jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
 );
 

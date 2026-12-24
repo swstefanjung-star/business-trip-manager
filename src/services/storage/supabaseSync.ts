@@ -138,6 +138,22 @@ export async function pushFullTripToSupabase(bundle: TripBundle): Promise<{ ok: 
         expected_outline: bundle.application.expectedOutline,
         remarks: bundle.application.remarks,
         status: bundle.application.status,
+        form_data: {
+          tripScope: bundle.application.tripScope,
+          applicantDept: bundle.application.applicantDept,
+          applicantName: bundle.application.applicantName,
+          applicantRank: bundle.application.applicantRank,
+          regionDisplay: bundle.application.regionDisplay,
+          languageGrade: bundle.application.languageGrade,
+          itineraryRows: bundle.application.itineraryRows,
+          advanceDetail: bundle.application.advanceDetail,
+          advanceAmountText: bundle.application.advanceAmountText,
+          cardCheckText: bundle.application.cardCheckText,
+          cashierDate: bundle.application.cashierDate,
+          cashierName: bundle.application.cashierName,
+          formCode: bundle.application.formCode,
+          companyFooter: bundle.application.companyFooter,
+        },
         updated_at: new Date().toISOString(),
       }),
       client.from('trip_reports').upsert({
@@ -624,6 +640,7 @@ export async function pullAllFromSupabase(): Promise<{ ok: boolean; message: str
         notes: m.notes || '',
       }));
 
+      const appFormData = (appRes.data?.form_data as Partial<TripApplication> | undefined) || {};
       const application: TripApplication = appRes.data
         ? {
             tripId: tid,
@@ -633,6 +650,7 @@ export async function pullAllFromSupabase(): Promise<{ ok: boolean; message: str
             remarks: appRes.data.remarks || '',
             status: appRes.data.status || 'draft',
             updatedAt: appRes.data.updated_at,
+            ...appFormData,
           }
         : {
             tripId: tid,
