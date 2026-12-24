@@ -662,7 +662,8 @@ export const ScheduleAndMobilityTab: React.FC<Props> = ({
                           setAiSchedText('');
                           setAiSchedFile(null);
                           setShowAiSched(false);
-                          notify(`AI가 추출한 일정 ${created.length}건이 일정표에 등록되었습니다.`);
+                          setToast(`AI가 추출한 일정 ${created.length}건이 일정표에 등록되었습니다.`);
+                          setTimeout(() => setToast(''), 4000);
                         }}
                         className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-bold hover:bg-emerald-800"
                       >
