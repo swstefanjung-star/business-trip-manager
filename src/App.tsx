@@ -425,7 +425,7 @@ export function App() {
       </header>
 
       {/* 메인 콘텐츠 */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 py-5 space-y-4">
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 py-5 space-y-4 print:max-w-none print:px-0 print:py-0">
         {/* 모바일·PC 간편 클라우드 로그인 배너 (미로그인 + Supabase 연결됨) */}
         {ready && isSupabaseConfigured() && !signedInEmail && nav !== 'cloud' && (
           <div className="bg-white rounded-xl border border-blue-200 shadow-xs p-4 space-y-3 no-print">
@@ -500,9 +500,9 @@ export function App() {
         {!ready ? (
           <div className="text-center py-20 text-sm text-slate-500">출장 데이터를 불러오는 중...</div>
         ) : nav === 'trips' ? (
-          /* 좌측 출장 카드 리스트 + 우측 6개 핵심 탭 Split View */
-          <div className="flex flex-col lg:flex-row gap-5 items-start">
-            <div className={`w-full lg:w-auto ${mobileShowDetail ? 'hidden lg:block' : 'block'}`}>
+          /* 좌측 출장 카드 리스트 + 우측 핵심 탭 Split View */
+          <div className="flex flex-col lg:flex-row gap-5 items-start print:block">
+            <div className={`w-full lg:w-auto no-print ${mobileShowDetail ? 'hidden lg:block' : 'block'}`}>
               <TripSidebarList
                 bundles={bundles}
                 selectedTripId={selectedTripId}
@@ -517,7 +517,7 @@ export function App() {
               />
             </div>
 
-            <div className={`flex-1 min-w-0 w-full ${mobileShowDetail ? 'block' : 'hidden lg:block'}`}>
+            <div className={`flex-1 min-w-0 w-full ${mobileShowDetail ? 'block' : 'hidden lg:block'} print:block`}>
               {activeBundle ? (
                 <TripDetailView
                   bundle={activeBundle}

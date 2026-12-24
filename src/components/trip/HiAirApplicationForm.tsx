@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, Printer, RefreshCw, Trash2, Users } from 'lucide-react';
+import { Download, Plus, Printer, RefreshCw, Trash2, Users } from 'lucide-react';
 import { ApplicationItineraryRow, TripApplication, TripBundle } from '../../types/trip';
 import { calcTripDaysNights, formatKrw, uid } from '../../utils/format';
 
@@ -14,6 +14,15 @@ function formatKoreanDateParts(ymd: string): string {
   const [y, m, d] = ymd.split('-');
   if (!y || !m || !d) return ymd;
   return `${y} 년 ${Number(m)} 월 ${Number(d)} 일`;
+}
+
+function escapeHtml(text: string): string {
+  return (text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/\n/g, '<br/>');
 }
 
 export const HiAirApplicationForm: React.FC<Props> = ({ bundle, onChangeBundle, onGoMembers }) => {
@@ -147,6 +156,194 @@ export const HiAirApplicationForm: React.FC<Props> = ({ bundle, onChangeBundle, 
   const colCount = Math.max(4, bundle.members.length);
   const memberSlots = Array.from({ length: colCount }, (_, idx) => bundle.members[idx] || null);
 
+  // Word(.doc) 파일로 AD-022 출장신청서 내보내기
+  const handleDownloadWordDoc = () => {
+    const deptCells = memberSlots
+      .map((m) => `<td style="border:1px solid #000;padding:5px;text-align:center;">${escapeHtml(m?.department || '')}</td>`)
+      .join('');
+    const rankCells = memberSlots
+      .map((m) => `<td style="border:1px solid #000;padding:5px;text-align:center;">${escapeHtml(m?.rank || '')}</td>`)
+      .join('');
+    const nameCells = memberSlots
+      .map((m) => `<td style="border:1px solid #000;padding:5px;text-align:center;font-weight:bold;">${escapeHtml(m?.nameKr || '')}</td>`)
+      .join('');
+    const itinHtml = itineraryRows
+      .map(
+        (r) => `<tr>
+          <td style="border:1px solid #000;padding:5px;text-align:center;">${escapeHtml(r.month)}</td>
+          <td style="border:1px solid #000;padding:5px;text-align:center;">${escapeHtml(r.day)}</td>
+          <td style="border:1px solid #000;padding:5px;text-align:center;">${escapeHtml(r.origin)}</td>
+          <td style="border:1px solid #000;padding:5px;text-align:center;">${escapeHtml(r.destination)}</td>
+          <td style="border:1px solid #000;padding:5px;text-align:center;">${escapeHtml(r.visitOrg)}</td>
+          <td style="border:1px solid #000;padding:5px;text-align:center;">${escapeHtml(r.contact)}</td>
+        </tr>`
+      )
+      .join('');
+
+    const html = `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>출장신청서_${escapeHtml(bundle.trip.title)}</title>
+<style>
+  @page { size: A4 portrait; margin: 15mm 14mm; }
+  body { font-family: 'Malgun Gothic', '맑은 고딕', sans-serif; color: #000; font-size: 9.5pt; }
+  table { border-collapse: collapse; width: 100%; }
+</style>
+</head>
+<body>
+<div style="border:1.5px solid #000;">
+  <table>
+    <tr>
+      <td style="width:42%;border-right:1px solid #000;border-bottom:1px solid #000;padding:0;vertical-align:top;">
+        <table>
+          <tr>
+            <td rowspan="3" style="width:24px;border-right:1px solid #000;text-align:center;font-size:8.5pt;font-weight:bold;">신<br/>청<br/>부<br/>서</td>
+            <td style="border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;padding:3px;">작성</td>
+            <td style="border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;padding:3px;">검토</td>
+            <td style="border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;padding:3px;">검토</td>
+            <td style="border-bottom:1px solid #000;text-align:center;padding:3px;">승인</td>
+          </tr>
+          <tr>
+            <td style="border-right:1px solid #000;border-bottom:1px solid #000;height:48px;"></td>
+            <td style="border-right:1px solid #000;border-bottom:1px solid #000;height:48px;"></td>
+            <td style="border-right:1px solid #000;border-bottom:1px solid #000;height:48px;"></td>
+            <td style="border-bottom:1px solid #000;height:48px;"></td>
+          </tr>
+          <tr>
+            <td style="border-right:1px solid #000;text-align:center;padding:2px;">/</td>
+            <td style="border-right:1px solid #000;text-align:center;padding:2px;">/</td>
+            <td style="border-right:1px solid #000;text-align:center;padding:2px;">/</td>
+            <td style="text-align:center;padding:2px;">/</td>
+          </tr>
+        </table>
+      </td>
+      <td style="width:33%;border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;vertical-align:middle;font-size:18pt;font-weight:bold;letter-spacing:6px;">출장신청서</td>
+      <td style="width:25%;border-bottom:1px solid #000;padding:0;vertical-align:top;">
+        <table>
+          <tr>
+            <td rowspan="3" style="width:24px;border-right:1px solid #000;text-align:center;font-size:8.5pt;font-weight:bold;">재<br/>경<br/>팀</td>
+            <td style="border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;padding:3px;">검토</td>
+            <td style="border-bottom:1px solid #000;text-align:center;padding:3px;">승인</td>
+          </tr>
+          <tr>
+            <td style="border-right:1px solid #000;border-bottom:1px solid #000;height:48px;"></td>
+            <td style="border-bottom:1px solid #000;height:48px;"></td>
+          </tr>
+          <tr>
+            <td style="border-right:1px solid #000;text-align:center;padding:2px;">/</td>
+            <td style="text-align:center;padding:2px;">/</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+  <div style="padding:14px 16px;border-bottom:1px solid #000;line-height:2;">
+    <div>아래와 같은 사유로 ( <strong>${escapeHtml(tripScope)}</strong> ) 출장을 신청하고자 하오니 허가하여 주시기 바랍니다.</div>
+    <table style="margin-top:8px;">
+      <tr>
+        <td style="width:42%;">신청부서 : ${escapeHtml(applicantDept)}</td>
+        <td style="width:33%;">신청자 : ${escapeHtml(applicantName)}</td>
+        <td style="width:25%;">직 급 : ${escapeHtml(applicantRank)}</td>
+      </tr>
+    </table>
+  </div>
+  <table>
+    <tr>
+      <td rowspan="3" style="width:86px;border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;font-weight:bold;">출장지역</td>
+      <td rowspan="3" style="width:125px;border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;font-weight:bold;padding:6px;">${escapeHtml(regionDisplay)}</td>
+      ${deptCells}
+    </tr>
+    <tr>${rankCells}</tr>
+    <tr>${nameCells}</tr>
+  </table>
+  <table>
+    <tr>
+      <td style="width:50%;border-right:1px solid #000;border-bottom:1px solid #000;padding:8px 10px;font-size:8.5pt;line-height:1.5;">
+        ※단독 출장자는 어학등급 3등급 이상.<br/>&nbsp;&nbsp;(단, 특별한 사정에 있을 시, 4등급에 한 해 사장님 승인 후 허용)
+      </td>
+      <td style="width:16%;border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;font-weight:bold;">어학등급</td>
+      <td style="width:17%;border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;">${escapeHtml(languageGrade)}</td>
+      <td style="width:17%;border-bottom:1px solid #000;padding:0;">
+        <table>
+          <tr>
+            <td rowspan="2" style="width:22px;border-right:1px solid #000;text-align:center;font-size:8pt;">경<br/>영<br/>지<br/>원<br/>팀</td>
+            <td style="border-bottom:1px solid #000;text-align:center;padding:3px;font-size:8.5pt;">검 토</td>
+          </tr>
+          <tr><td style="height:44px;"></td></tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+  <table>
+    <tr>
+      <td style="width:86px;border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;font-weight:bold;padding:12px 4px;">출장목적</td>
+      <td style="border-bottom:1px solid #000;padding:10px 12px;">${escapeHtml(purposeText)}</td>
+    </tr>
+    <tr>
+      <td style="width:86px;border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;font-weight:bold;padding:10px 4px;">기 &nbsp; 간</td>
+      <td style="border-bottom:1px solid #000;padding:10px 12px;">${escapeHtml(formatKoreanDateParts(bundle.trip.startDate))} &nbsp;~&nbsp; ${escapeHtml(formatKoreanDateParts(bundle.trip.endDate))}까지 &nbsp;&nbsp;( ${nights} 박 ${days} 일간)</td>
+    </tr>
+  </table>
+  <table>
+    <tr>
+      <td style="width:86px;border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;font-weight:bold;">출 장 지</td>
+      <td style="border-bottom:1px solid #000;padding:0;">
+        <table>
+          <tr>
+            <th style="border-right:1px solid #000;border-bottom:1px solid #000;padding:5px;width:8%;">월</th>
+            <th style="border-right:1px solid #000;border-bottom:1px solid #000;padding:5px;width:8%;">일</th>
+            <th style="border-right:1px solid #000;border-bottom:1px solid #000;padding:5px;width:16%;">출 발 지</th>
+            <th style="border-right:1px solid #000;border-bottom:1px solid #000;padding:5px;width:16%;">도 착 지</th>
+            <th style="border-right:1px solid #000;border-bottom:1px solid #000;padding:5px;">주요방문처</th>
+            <th style="border-bottom:1px solid #000;padding:5px;width:22%;">연락처</th>
+          </tr>
+          ${itinHtml}
+        </table>
+      </td>
+    </tr>
+  </table>
+  <table>
+    <tr>
+      <td style="width:86px;border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;font-weight:bold;background:#f1f5f9;padding:12px 4px;">가지급할<br/>내 &nbsp; 역</td>
+      <td style="border-bottom:1px solid #000;padding:10px 12px;height:80px;vertical-align:top;">${escapeHtml(advanceDetail)}</td>
+    </tr>
+  </table>
+  <table>
+    <tr>
+      <td style="width:33.3%;border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;padding:5px;font-weight:bold;">가 지 급 금</td>
+      <td style="width:33.3%;border-right:1px solid #000;border-bottom:1px solid #000;text-align:center;padding:5px;font-weight:bold;">카 드 확 인</td>
+      <td style="width:33.4%;border-bottom:1px solid #000;text-align:center;padding:5px;font-weight:bold;">출 납 확 인</td>
+    </tr>
+    <tr>
+      <td style="border-right:1px solid #000;padding:12px;height:56px;vertical-align:middle;">${escapeHtml(advanceAmountText)}</td>
+      <td style="border-right:1px solid #000;padding:12px;height:56px;vertical-align:middle;">${escapeHtml(cardCheckText)}</td>
+      <td style="padding:8px 14px;height:56px;vertical-align:middle;line-height:1.8;">일 자 : ${escapeHtml(cashierDate)}<br/>성 명 : ${escapeHtml(cashierName)} &nbsp;&nbsp;(인)</td>
+    </tr>
+  </table>
+</div>
+<table style="margin-top:6px;font-size:8.5pt;">
+  <tr>
+    <td style="width:30%;">${escapeHtml(formCode)}</td>
+    <td style="width:40%;text-align:center;">${escapeHtml(companyFooter)}</td>
+    <td style="width:30%;"></td>
+  </tr>
+</table>
+</body>
+</html>`;
+
+    const blob = new Blob(['\uFEFF' + html], { type: 'application/msword;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const slug = `${bundle.trip.startDate || 'trip'}_${(bundle.trip.destinationCity || bundle.trip.title || 'application').replace(/[^\w가-힣-]+/g, '_')}`;
+    a.download = `출장신청서_${formCode}_${slug}.doc`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-4">
       {/* 상단 도구 모음 (인쇄 시 숨김) */}
@@ -159,7 +356,7 @@ export const HiAirApplicationForm: React.FC<Props> = ({ bundle, onChangeBundle, 
             className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-semibold"
           >
             <option value="draft">작성중 (임시저장)</option>
-            <option value="completed">작성 완료</option>
+            <option value="completed">작성 완료 (체크리스트 완성)</option>
           </select>
           <button
             type="button"
@@ -184,14 +381,23 @@ export const HiAirApplicationForm: React.FC<Props> = ({ bundle, onChangeBundle, 
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white font-bold hover:bg-slate-800"
-        >
-          <Printer className="w-4 h-4" />
-          공식 출장신청서 (AD-022) A4 인쇄 / PDF
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleDownloadWordDoc}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 font-bold hover:bg-slate-50"
+          >
+            <Download className="w-3.5 h-3.5" /> Word(.doc) 저장
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white font-bold hover:bg-slate-800"
+          >
+            <Printer className="w-4 h-4" />
+            공식 출장신청서 ({formCode}) A4 인쇄 / PDF
+          </button>
+        </div>
       </div>
 
       {/* HI AIR KOREA AD-022 공식 출장신청서 A4 양식 */}

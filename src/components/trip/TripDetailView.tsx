@@ -284,11 +284,11 @@ export const TripDetailView: React.FC<Props> = ({
               label: `체크리스트 (전 ${checklistEval.pre.completedCount}/${checklistEval.pre.totalCount} · 후 ${checklistEval.post.completedCount}/${checklistEval.post.totalCount})`,
               icon: ClipboardCheck,
             },
-            { id: 'application', label: '출장신청서', icon: FileText },
+            { id: 'application', label: '출장신청서 (AD-022)', icon: FileText },
             { id: 'flights', label: `항공권 (${bundle.flights.length})`, icon: Plane },
             { id: 'hotels', label: `호텔예약확약서 (${(bundle.hotels || []).length})`, icon: Building2 },
             { id: 'schedule', label: `일정표 (${bundle.schedules.length})`, icon: Calendar },
-            { id: 'report', label: '출장결과보고서', icon: FileCheck2 },
+            { id: 'report', label: '출장결과보고서 (AD-018)', icon: FileCheck2 },
             { id: 'docs', label: `관련자료 (${(bundle.relatedDocs || []).length + bundle.files.length})`, icon: FolderOpen },
           ].map((t) => {
             const Icon = t.icon;
