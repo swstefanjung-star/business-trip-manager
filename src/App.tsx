@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Archive, Briefcase, Calendar, Cloud, Coins, LayoutDashboard, Lock, LogIn, RefreshCw } from 'lucide-react';
+import { Archive, Briefcase, Calendar, Cloud, Coins, LayoutDashboard, RefreshCw } from 'lucide-react';
 import {
   AllowancePolicy,
   ArchivedTripRecord,
@@ -35,7 +35,6 @@ import {
   syncPolicyToSupabase,
 } from './services/storage/supabaseSync';
 import { DEFAULT_ALLOWANCE_POLICIES, buildAutoAllowanceForMember } from './utils/allowanceCalc';
-import { getCollectionEmail } from './utils/emailParser';
 import { isElectronDesktop } from './utils/archivePackage';
 import { uid } from './utils/format';
 import { TripSidebarList } from './components/dashboard/TripSidebarList';
@@ -75,10 +74,6 @@ export function App() {
   const [reloadingApp, setReloadingApp] = useState(false);
   const [signedInEmail, setSignedInEmail] = useState('');
   const [cloudSyncing, setCloudSyncing] = useState(false);
-  const [quickEmail, setQuickEmail] = useState(getCollectionEmail());
-  const [quickPassword, setQuickPassword] = useState('');
-  const [quickAuthMsg, setQuickAuthMsg] = useState('');
-  const [quickAuthBusy, setQuickAuthBusy] = useState(false);
   const initialPullDoneRef = useRef(false);
 
   const handleRefreshApp = async () => {
@@ -209,42 +204,6 @@ export function App() {
       sub.subscription.unsubscribe();
     };
   }, [loadAll, syncPullIfSignedIn]);
-
-  const handleQuickCloudAuth = async (mode: 'login' | 'signup') => {
-    const client = getSupabaseClient();
-    if (!client) {
-      setQuickAuthMsg('Supabase 연결 설정을 확인해 주세요.');
-      return;
-    }
-    if (!quickEmail.trim() || quickPassword.length < 6) {
-      setQuickAuthMsg('이메일과 6자 이상 비밀번호를 입력해 주세요.');
-      return;
-    }
-    setQuickAuthBusy(true);
-    setQuickAuthMsg('');
-    try {
-      const { error } =
-        mode === 'login'
-          ? await client.auth.signInWithPassword({ email: quickEmail.trim(), password: quickPassword })
-          : await client.auth.signUp({ email: quickEmail.trim(), password: quickPassword });
-      if (error) {
-        setQuickAuthMsg(`인증 실패: ${error.message}`);
-        return;
-      }
-      if (mode === 'login') {
-        setQuickPassword('');
-        setQuickAuthMsg('로그인 성공! 출장 목록을 불러오는 중...');
-        await syncPullIfSignedIn();
-        setQuickAuthMsg('');
-      } else {
-        setQuickAuthMsg(
-          `${quickEmail.trim()} 메일함에서 인증 링크를 1회 누른 뒤 [로그인]을 눌러 주세요.`
-        );
-      }
-    } finally {
-      setQuickAuthBusy(false);
-    }
-  };
 
   const syncBundleInBackground = (bundle: TripBundle) => {
     if (!signedInEmail) return;
@@ -395,6 +354,7 @@ export function App() {
               ].map((item) => {
                 const Icon = item.icon;
                 const isActive = nav === item.id;
+                const isCloudBtn = item.id === 'cloud';
                 return (
                   <button
                     key={item.id}
@@ -405,6 +365,12 @@ export function App() {
                   >
                     <Icon className="w-3.5 h-3.5" />
                     {item.label}
+                    {isCloudBtn && isSupabaseConfigured() && (
+                      <span
+                        className={`w-2 h-2 rounded-full ${signedInEmail ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                        title={signedInEmail ? `${signedInEmail} 로그인됨` : '클라우드 로그인 필요'}
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -426,70 +392,6 @@ export function App() {
 
       {/* 메인 콘텐츠 */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 py-5 space-y-4 print:max-w-none print:px-0 print:py-0">
-        {/* 모바일·PC 간편 클라우드 로그인 배너 (미로그인 + Supabase 연결됨) */}
-        {ready && isSupabaseConfigured() && !signedInEmail && nav !== 'cloud' && (
-          <div className="bg-white rounded-xl border border-blue-200 shadow-xs p-4 space-y-3 no-print">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
-                  <Lock className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="text-sm font-bold text-slate-900">
-                    등록된 출장 불러오기 (본인 계정 보안 연동)
-                  </div>
-                  <p className="text-[11px] text-slate-500">
-                    처음 1회만 로그인하면 모바일에 유지되며, 클라우드에 등록된 출장이 자동으로 동기화됩니다.
-                  </p>
-                </div>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-              <input
-                type="email"
-                value={quickEmail}
-                onChange={(e) => setQuickEmail(e.target.value)}
-                placeholder="이메일"
-                className="px-3 py-2 border border-slate-300 rounded-lg"
-              />
-              <input
-                type="password"
-                value={quickPassword}
-                onChange={(e) => setQuickPassword(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleQuickCloudAuth('login');
-                }}
-                placeholder="비밀번호 (6자 이상)"
-                className="px-3 py-2 border border-slate-300 rounded-lg"
-              />
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={quickAuthBusy}
-                  onClick={() => void handleQuickCloudAuth('login')}
-                  className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 font-bold rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  {quickAuthBusy ? '연결중...' : '로그인'}
-                </button>
-                <button
-                  type="button"
-                  disabled={quickAuthBusy}
-                  onClick={() => void handleQuickCloudAuth('signup')}
-                  className="px-3 py-2 font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
-                >
-                  최초 설정
-                </button>
-              </div>
-            </div>
-            {quickAuthMsg && (
-              <div className="text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
-                {quickAuthMsg}
-              </div>
-            )}
-          </div>
-        )}
-
         {cloudSyncing && (
           <div className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 flex items-center gap-2 no-print">
             <RefreshCw className="w-3.5 h-3.5 animate-spin" />
