@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Archive, ArrowLeft, Briefcase, Calendar, Cloud, LayoutDashboard, RefreshCw, Settings } from 'lucide-react';
+import { Archive, ArrowLeft, Briefcase, Calendar, Cloud, LayoutDashboard, Mail, RefreshCw, Settings, X } from 'lucide-react';
 import {
   AllowancePolicy,
   ArchivedTripRecord,
@@ -34,6 +34,7 @@ import {
   syncDirectoryToSupabase,
   syncPolicyToSupabase,
 } from './services/storage/supabaseSync';
+import { triggerGmailSyncNow } from './services/gmail/gmailSyncService';
 import { DEFAULT_ALLOWANCE_POLICIES, buildAutoAllowanceForMember } from './utils/allowanceCalc';
 import { isElectronDesktop } from './utils/archivePackage';
 import { uid } from './utils/format';
@@ -75,8 +76,12 @@ export function App() {
   const [reloadingApp, setReloadingApp] = useState(false);
   const [signedInEmail, setSignedInEmail] = useState('');
   const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [syncLabel, setSyncLabel] = useState('클라우드·Gmail 동기화 중...');
+  const [gmailNotice, setGmailNotice] = useState('');
   const initialPullDoneRef = useRef(false);
   const lastSyncTimeRef = useRef(0);
+  const lastGmailCheckRef = useRef(0);
+  const syncInFlightRef = useRef(false);
 
   const handleRefreshApp = async () => {
     setReloadingApp(true);
@@ -169,33 +174,81 @@ export function App() {
     setReady(true);
   }, []);
 
-  const syncPullIfSignedIn = useCallback(async () => {
-    const client = getSupabaseClient();
-    if (!client) return;
-    const { data } = await client.auth.getUser();
-    const userEmail = data.user?.email || '';
-    setSignedInEmail(userEmail);
-    if (!userEmail) return;
-    const now = Date.now();
-    if (now - lastSyncTimeRef.current < 4000) return;
-    lastSyncTimeRef.current = now;
-    setCloudSyncing(true);
-    try {
-      const res = await pullAllFromSupabase();
-      if (res.ok) {
-        await loadAll();
-      }
-    } finally {
-      setCloudSyncing(false);
-    }
-  }, [loadAll]);
+  const syncPullIfSignedIn = useCallback(
+    async (opts?: { force?: boolean; showNoChangeNotice?: boolean }) => {
+      if (syncInFlightRef.current) return;
+      const client = getSupabaseClient();
+      if (!client) return;
+      const { data } = await client.auth.getUser();
+      const userEmail = data.user?.email || '';
+      setSignedInEmail(userEmail);
+      if (!userEmail) return;
 
+      const now = Date.now();
+      const minGapMs = opts?.force ? 2000 : 45_000;
+      if (now - lastSyncTimeRef.current < minGapMs) return;
+
+      syncInFlightRef.current = true;
+      lastSyncTimeRef.current = now;
+      setCloudSyncing(true);
+      setSyncLabel('Gmail 새 출장 메일 확인 및 클라우드 동기화 중...');
+
+      try {
+        // 1) Gmail 실시간 브릿지 동기화 (연결된 경우에만 실행, 미연결 시 즉시 통과)
+        const shouldCheckGmail = opts?.force || now - lastGmailCheckRef.current >= 55_000;
+        let gmailImported = 0;
+        let gmailSummaries: string[] = [];
+        let gmailConfigured = false;
+        let gmailErrMsg = '';
+
+        if (shouldCheckGmail) {
+          lastGmailCheckRef.current = now;
+          try {
+            const gRes = await triggerGmailSyncNow();
+            gmailConfigured = Boolean(gRes.configured);
+            gmailImported = gRes.importedCount || 0;
+            gmailSummaries = gRes.summaries || [];
+          } catch (gErr) {
+            gmailErrMsg = gErr instanceof Error ? gErr.message : String(gErr);
+          }
+        }
+
+        // 2) Supabase 클라우드 최신 출장·항공권·호텔·영수증 내려받기
+        setSyncLabel('클라우드에서 최신 출장 데이터를 불러오는 중...');
+        const res = await pullAllFromSupabase();
+        if (res.ok) {
+          await loadAll();
+        }
+
+        if (gmailImported > 0) {
+          setGmailNotice(
+            `✉️ Gmail 자동 동기화 완료: 새 출장 메일 ${gmailImported}건 반영 (${gmailSummaries.join(', ').slice(0, 80)})`
+          );
+        } else if (opts?.showNoChangeNotice) {
+          if (gmailErrMsg) {
+            setGmailNotice(`⚠️ Gmail 확인 오류: ${gmailErrMsg}`);
+          } else if (gmailConfigured) {
+            setGmailNotice('✅ Gmail · 클라우드 최신 동기화 완료 (새 출장 메일 없음)');
+          } else {
+            setGmailNotice('✅ 클라우드 최신 동기화 완료 (Gmail 즉시 연동은 [연동] 탭에서 1회 설정)');
+          }
+          setTimeout(() => setGmailNotice(''), 5000);
+        }
+      } finally {
+        setCloudSyncing(false);
+        syncInFlightRef.current = false;
+      }
+    },
+    [loadAll]
+  );
+
+  // 앱을 켤 때 + 로그인 완료 시 즉시 Gmail & 클라우드 동기화
   useEffect(() => {
     void (async () => {
       await loadAll();
       if (!initialPullDoneRef.current) {
         initialPullDoneRef.current = true;
-        await syncPullIfSignedIn();
+        await syncPullIfSignedIn({ force: true });
       }
     })();
 
@@ -208,13 +261,39 @@ export function App() {
         if (window.location.search.includes('code=') || window.location.hash.includes('access_token=')) {
           window.history.replaceState({}, document.title, `${window.location.origin}${window.location.pathname}`);
         }
-        void syncPullIfSignedIn();
+        void syncPullIfSignedIn({ force: true });
       }
     });
     return () => {
       sub.subscription.unsubscribe();
     };
   }, [loadAll, syncPullIfSignedIn]);
+
+  // 앱이 켜져 있는 동안(3분 주기) + 다른 앱/화면에서 돌아올 때(visibilitychange/online) 자동 Gmail 동기화
+  useEffect(() => {
+    if (!signedInEmail) return;
+
+    const handleVisibleOrOnline = () => {
+      if (document.visibilityState === 'visible') {
+        void syncPullIfSignedIn();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibleOrOnline);
+    window.addEventListener('online', handleVisibleOrOnline);
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncPullIfSignedIn();
+      }
+    }, 3 * 60 * 1000);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibleOrOnline);
+      window.removeEventListener('online', handleVisibleOrOnline);
+      window.clearInterval(timer);
+    };
+  }, [signedInEmail, syncPullIfSignedIn]);
 
   const syncBundleInBackground = (bundle: TripBundle) => {
     if (!signedInEmail) return;
@@ -373,6 +452,18 @@ export function App() {
                 로그인
               </button>
             )}
+            {signedInEmail && (
+              <button
+                onClick={() => void syncPullIfSignedIn({ force: true, showNoChangeNotice: true })}
+                disabled={cloudSyncing}
+                className="inline-flex items-center gap-1 px-2 h-8 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-[11px] font-bold active:bg-emerald-100 disabled:opacity-60"
+                title="Gmail 새 메일 및 클라우드 즉시 동기화"
+                aria-label="Gmail 동기화"
+              >
+                <Mail className={`w-3.5 h-3.5 ${cloudSyncing ? 'animate-pulse' : ''}`} />
+                <span>동기화</span>
+              </button>
+            )}
             <button
               onClick={() => void handleRefreshApp()}
               disabled={reloadingApp}
@@ -436,6 +527,18 @@ export function App() {
               })}
             </nav>
 
+            {signedInEmail && (
+              <button
+                onClick={() => void syncPullIfSignedIn({ force: true, showNoChangeNotice: true })}
+                disabled={cloudSyncing}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 ml-1 rounded-lg text-xs font-bold border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 whitespace-nowrap transition shrink-0 disabled:opacity-60"
+                title="Gmail 새 출장 메일 확인 및 클라우드 동기화"
+              >
+                <Mail className={`w-3.5 h-3.5 ${cloudSyncing ? 'animate-pulse' : ''}`} />
+                Gmail 동기화
+              </button>
+            )}
+
             <button
               onClick={() => void handleRefreshApp()}
               disabled={reloadingApp}
@@ -453,8 +556,21 @@ export function App() {
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-4 pt-3 pb-24 sm:py-5 space-y-3 sm:space-y-4 print:max-w-none print:px-0 print:py-0">
         {cloudSyncing && (
           <div className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 flex items-center gap-2 no-print">
-            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-            클라우드에서 최신 출장 데이터를 동기화하는 중...
+            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+            <span>{syncLabel}</span>
+          </div>
+        )}
+        {gmailNotice && !cloudSyncing && (
+          <div className="text-xs font-semibold text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2 no-print">
+            <span>{gmailNotice}</span>
+            <button
+              type="button"
+              onClick={() => setGmailNotice('')}
+              className="p-0.5 text-indigo-500 hover:text-indigo-800 shrink-0"
+              aria-label="알림 닫기"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 

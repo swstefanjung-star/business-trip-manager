@@ -14,6 +14,7 @@ import {
   LogIn,
   LogOut,
   Mail,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
@@ -32,6 +33,15 @@ import {
   getAiParseStatus,
   saveUserGeminiApiKey,
 } from '../../services/ai/aiParseService';
+import {
+  GmailSyncStatus,
+  buildAppsScriptBridgeCode,
+  deleteGmailBridgeConfig,
+  generateBridgeSecretToken,
+  getGmailSyncStatus,
+  saveGmailBridgeConfig,
+  triggerGmailSyncNow,
+} from '../../services/gmail/gmailSyncService';
 import { pullAllFromSupabase, pushAllLocalToSupabase } from '../../services/storage/supabaseSync';
 import { buildGmailInboxUrl, getCollectionEmail, saveCollectionEmail } from '../../utils/emailParser';
 
@@ -62,21 +72,44 @@ export const CloudSettingsView: React.FC<Props> = ({ onSynced }) => {
   const [aiSaving, setAiSaving] = useState(false);
   const [aiMsg, setAiMsg] = useState('');
 
+  // Gmail 실시간 자동 동기화 (Apps Script 브릿지) 상태
+  const [gmailStatus, setGmailStatus] = useState<GmailSyncStatus | null>(null);
+  const [bridgeUrlInput, setBridgeUrlInput] = useState('');
+  const [bridgeSecretInput, setBridgeSecretInput] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('tripflow_pending_bridge_token');
+      if (saved && saved.length >= 16) return saved;
+      const fresh = generateBridgeSecretToken();
+      sessionStorage.setItem('tripflow_pending_bridge_token', fresh);
+      return fresh;
+    } catch {
+      return generateBridgeSecretToken();
+    }
+  });
+  const [showBridgeSetup, setShowBridgeSetup] = useState(false);
+  const [showBridgeCode, setShowBridgeCode] = useState(false);
+  const [copiedScript, setCopiedScript] = useState(false);
+  const [gmailBusy, setGmailBusy] = useState(false);
+  const [gmailMsg, setGmailMsg] = useState('');
+
   const refreshAuth = async () => {
     const client = getSupabaseClient();
     if (!client) {
       setSignedInEmail('');
       setAiStatus(null);
+      setGmailStatus(null);
       return;
     }
     const { data } = await client.auth.getUser();
     const em = data.user?.email || '';
     setSignedInEmail(em);
     if (em) {
-      const st = await getAiParseStatus();
+      const [st, gSt] = await Promise.all([getAiParseStatus(), getGmailSyncStatus()]);
       setAiStatus(st);
+      setGmailStatus(gSt);
     } else {
       setAiStatus(null);
+      setGmailStatus(null);
     }
   };
 
@@ -565,47 +598,302 @@ export const CloudSettingsView: React.FC<Props> = ({ onSynced }) => {
         )}
       </div>
 
-      {/* 2. 출장 정보 수집 전용 Gmail 설정 */}
-      <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+      {/* 2. Gmail 실시간 자동 동기화 (앱 켤 때 · 실행 중 3분마다 자동 확인) */}
+      <div className="bg-white rounded-xl border border-red-200 p-4 sm:p-5 space-y-3.5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 font-bold text-slate-800 text-sm">
+          <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
             <Mail className="w-4 h-4 text-red-600" />
-            출장 정보 수집 전용 Gmail 계정
+            Gmail 실시간 자동 동기화 (앱 켤 때 · 실행 중 자동)
           </div>
-          <a
-            href={buildGmailInboxUrl(collectionEmail)}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 hover:underline"
-          >
-            Gmail 수집함 열기 <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          {gmailStatus?.configured ? (
+            <span className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
+              <CheckCircle2 className="w-3.5 h-3.5" /> 실시간 연동됨
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+              1회 연결 필요
+            </span>
+          )}
         </div>
-        <p className="text-xs text-slate-500">
-          항공권 e-티켓, 호텔 바우처, 전자영수증 등을 모아두는 전용 메일입니다. 출장 상세 화면의 [Gmail 수집함] 버튼과 백업 발송 대상에 자동 연동됩니다.
+
+        <p className="text-xs text-slate-600 leading-relaxed">
+          앱을 켤 때, 화면으로 돌아올 때, 앱이 켜져 있는 동안(3분 주기) Gmail에서 새 항공권·호텔·출장 메일을 자동으로 읽어 출장에 반영합니다.
+          {gmailStatus?.hasGeminiKey
+            ? ' (Gemini AI로 PDF 첨부파일까지 자동 분석)'
+            : ' (위 Gemini API 키를 등록하면 PDF 첨부파일까지 정확히 분석됩니다)'}
         </p>
-        <div className="flex flex-col sm:flex-row gap-2 text-xs">
-          <input
-            type="email"
-            value={collectionEmail}
-            onChange={(e) => setCollectionEmail(e.target.value)}
-            placeholder="출장 수집용 Gmail 주소 입력"
-            className="flex-1 px-3 py-2 border border-slate-300 rounded-lg"
-          />
-          <button
-            type="button"
-            onClick={() => {
-              saveCollectionEmail(collectionEmail);
-              setEmail(collectionEmail);
-              setEmailSavedMsg(`수집 메일(${collectionEmail})이 저장되었습니다.`);
-              setTimeout(() => setEmailSavedMsg(''), 3000);
-            }}
-            className="px-4 py-2 font-semibold rounded-lg bg-red-600 text-white hover:bg-red-700"
-          >
-            수집 메일 저장
-          </button>
+
+        {signedInEmail ? (
+          <div className="space-y-3">
+            {gmailStatus?.configured && (
+              <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-emerald-950 font-semibold">
+                    {gmailStatus.lastSyncSummary || 'Gmail 실시간 브릿지가 연결되어 있습니다.'}
+                  </div>
+                  {gmailStatus.lastSyncAt && (
+                    <span className="text-[11px] text-emerald-700">
+                      최근 확인: {new Date(gmailStatus.lastSyncAt).toLocaleString('ko-KR')}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={gmailBusy}
+                    onClick={async () => {
+                      setGmailBusy(true);
+                      setGmailMsg('Gmail 수신함에서 새 출장 메일을 확인하는 중...');
+                      try {
+                        const res = await triggerGmailSyncNow();
+                        const pullRes = await pullAllFromSupabase();
+                        if (pullRes.ok && onSynced) await onSynced();
+                        const nextSt = await getGmailSyncStatus();
+                        setGmailStatus(nextSt);
+                        setGmailMsg(`✅ ${res.message}`);
+                      } catch (err) {
+                        setGmailMsg(`⚠️ 동기화 실패: ${err instanceof Error ? err.message : String(err)}`);
+                      } finally {
+                        setGmailBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 text-white font-bold hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${gmailBusy ? 'animate-spin' : ''}`} />
+                    {gmailBusy ? 'Gmail 확인 중...' : '지금 Gmail 동기화'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowBridgeSetup((v) => !v)}
+                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50"
+                  >
+                    {showBridgeSetup ? '설정 닫기' : '브릿지 URL 변경'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={gmailBusy}
+                    onClick={async () => {
+                      if (!window.confirm('Gmail 실시간 브릿지 연결을 해제할까요?')) return;
+                      setGmailBusy(true);
+                      try {
+                        await deleteGmailBridgeConfig();
+                        setGmailStatus(await getGmailSyncStatus());
+                        setGmailMsg('Gmail 실시간 브릿지 연결이 해제되었습니다.');
+                      } finally {
+                        setGmailBusy(false);
+                      }
+                    }}
+                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-500 hover:text-red-700 hover:bg-red-50 ml-auto"
+                  >
+                    연결 해제
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(!gmailStatus?.configured || showBridgeSetup) && (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3 text-xs">
+                <div className="font-bold text-slate-900">
+                  무료 Gmail 실시간 연결 (Google Apps Script · 최초 1회 / 만료 없음)
+                </div>
+                <ol className="list-decimal list-inside space-y-1.5 text-slate-700 leading-relaxed">
+                  <li>
+                    수집용 Gmail 계정으로{' '}
+                    <a
+                      href="https://script.google.com/home/start"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-blue-700 font-bold underline inline-flex items-center gap-0.5"
+                    >
+                      Google Apps Script 열기 <ExternalLink className="w-3 h-3" />
+                    </a>{' '}
+                    → <strong>[새 프로젝트]</strong> 클릭
+                  </li>
+                  <li>
+                    기본 코드를 지우고 아래 <strong>[스크립트 코드 복사]</strong> 내용을 붙여넣기 → 저장(Ctrl+S)
+                  </li>
+                  <li>
+                    우측 상단 <strong>[배포] → [새 배포] → 유형: 웹 앱 → 액세스 권한: 모든 사용자</strong> → <strong>[배포]</strong> (권한 허용 1회)
+                  </li>
+                  <li>
+                    생성된 <strong>웹 앱 URL</strong>(<code className="text-[10px]">https://script.google.com/macros/s/.../exec</code>)을 아래 칸에 붙여넣고 <strong>[연결 테스트 &amp; 저장]</strong> 클릭
+                  </li>
+                </ol>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const code = buildAppsScriptBridgeCode(bridgeSecretInput);
+                      void navigator.clipboard.writeText(code);
+                      setCopiedScript(true);
+                      setTimeout(() => setCopiedScript(false), 2500);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 text-white font-bold hover:bg-slate-800"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {copiedScript ? '스크립트 코드 복사됨!' : 'Apps Script 코드 복사'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowBridgeCode((v) => !v)}
+                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-100"
+                  >
+                    {showBridgeCode ? '코드 숨기기' : '코드 미리보기'}
+                  </button>
+                </div>
+
+                {showBridgeCode && (
+                  <pre className="p-3 rounded-lg bg-slate-900 text-slate-100 text-[10px] leading-relaxed overflow-x-auto max-h-56">
+                    {buildAppsScriptBridgeCode(bridgeSecretInput)}
+                  </pre>
+                )}
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!bridgeUrlInput.trim()) return;
+                    setGmailBusy(true);
+                    setGmailMsg('Apps Script 연결을 테스트하고 저장하는 중...');
+                    try {
+                      const saved = await saveGmailBridgeConfig(bridgeUrlInput.trim(), bridgeSecretInput.trim());
+                      setBridgeUrlInput('');
+                      setShowBridgeSetup(false);
+                      setGmailMsg(
+                        `✅ 연결 성공${saved.email ? ` (${saved.email})` : ''}! 첫 Gmail 동기화를 실행 중...`
+                      );
+                      const syncRes = await triggerGmailSyncNow();
+                      const pullRes = await pullAllFromSupabase();
+                      if (pullRes.ok && onSynced) await onSynced();
+                      setGmailStatus(await getGmailSyncStatus());
+                      setGmailMsg(`✅ Gmail 실시간 자동 동기화 연결 완료! (${syncRes.message})`);
+                    } catch (err) {
+                      setGmailMsg(`⚠️ ${err instanceof Error ? err.message : String(err)}`);
+                    } finally {
+                      setGmailBusy(false);
+                    }
+                  }}
+                  className="space-y-2 pt-1"
+                >
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="url"
+                      required
+                      value={bridgeUrlInput}
+                      onChange={(e) => setBridgeUrlInput(e.target.value)}
+                      placeholder="https://script.google.com/macros/s/.../exec"
+                      className="flex-1 px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                    />
+                    <button
+                      type="submit"
+                      disabled={gmailBusy || !bridgeUrlInput.trim()}
+                      className="px-4 py-2 rounded-lg bg-red-600 text-white font-bold hover:bg-red-700 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {gmailBusy ? '연결 확인 중...' : '연결 테스트 & 저장'}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                    <span>보안 토큰:</span>
+                    <input
+                      value={bridgeSecretInput}
+                      onChange={(e) => {
+                        setBridgeSecretInput(e.target.value);
+                        try {
+                          sessionStorage.setItem('tripflow_pending_bridge_token', e.target.value);
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className="flex-1 px-2 py-1 border border-slate-200 rounded bg-white font-mono text-[10px]"
+                    />
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {gmailMsg && (
+              <div className="text-xs font-medium text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2">
+                {gmailMsg}
+              </div>
+            )}
+
+            {gmailStatus && gmailStatus.recentLogs.length > 0 && (
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="bg-slate-50 px-3 py-1.5 text-[11px] font-bold text-slate-600 border-b border-slate-200">
+                  최근 Gmail 자동 동기화 기록
+                </div>
+                <div className="divide-y divide-slate-100 text-[11px]">
+                  {gmailStatus.recentLogs.slice(0, 5).map((log) => (
+                    <div key={log.gmail_message_id} className="px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-800 truncate">{log.subject || '(제목 없음)'}</div>
+                        <div className="text-slate-500 truncate">{log.summary}</div>
+                      </div>
+                      <span
+                        className={`shrink-0 px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                          log.status === 'imported' || log.status === 'merged'
+                            ? 'bg-emerald-50 text-emerald-800'
+                            : log.status === 'error'
+                              ? 'bg-rose-50 text-rose-700'
+                              : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {log.status === 'imported'
+                          ? '신규 반영'
+                          : log.status === 'merged'
+                            ? '출장 합침'
+                            : log.status === 'error'
+                              ? '오류'
+                              : '제외'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+            위에서 먼저 클라우드 계정에 로그인하시면 Gmail 실시간 자동 동기화를 연결할 수 있습니다.
+          </div>
+        )}
+
+        {/* 수집 전용 Gmail 주소 & 바로가기 */}
+        <div className="pt-3 border-t border-slate-100 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-700">출장 정보 수집 전용 Gmail 주소</span>
+            <a
+              href={buildGmailInboxUrl(collectionEmail)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-semibold text-red-700 hover:underline"
+            >
+              Gmail 수집함 열기 <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2 text-xs">
+            <input
+              type="email"
+              value={collectionEmail}
+              onChange={(e) => setCollectionEmail(e.target.value)}
+              placeholder="출장 수집용 Gmail 주소 입력"
+              className="flex-1 px-3 py-2 border border-slate-300 rounded-lg"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                saveCollectionEmail(collectionEmail);
+                setEmail(collectionEmail);
+                setEmailSavedMsg(`수집 메일(${collectionEmail})이 저장되었습니다.`);
+                setTimeout(() => setEmailSavedMsg(''), 3000);
+              }}
+              className="px-4 py-2 font-semibold rounded-lg bg-slate-800 text-white hover:bg-slate-900"
+            >
+              수집 메일 저장
+            </button>
+          </div>
+          {emailSavedMsg && <p className="text-xs font-medium text-emerald-700">{emailSavedMsg}</p>}
         </div>
-        {emailSavedMsg && <p className="text-xs font-medium text-emerald-700">{emailSavedMsg}</p>}
       </div>
 
       {/* 3. Supabase Free 연결 상태 & 고급 키 설정 (이미 연결된 경우 접힘) */}
