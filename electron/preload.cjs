@@ -7,4 +7,5 @@ contextBridge.exposeInMainWorld('electronArchive', {
   saveArchiveZip: (fileName, bytes) => ipcRenderer.invoke('archive:saveZip', fileName, bytes),
   listArchiveFiles: () => ipcRenderer.invoke('archive:listFiles'),
   readArchiveZip: (fullPath) => ipcRenderer.invoke('archive:readZip', fullPath),
+  reloadLatestApp: () => ipcRenderer.invoke('app:reloadLatest'),
 });

@@ -15,6 +15,7 @@ export interface ElectronArchiveBridge {
   saveArchiveZip: (fileName: string, bytes: Uint8Array) => Promise<{ ok: boolean; savedPath?: string; error?: string }>;
   listArchiveFiles: () => Promise<{ name: string; fullPath: string; size: number; modifiedAt: string }[]>;
   readArchiveZip: (fullPath: string) => Promise<Uint8Array | null>;
+  reloadLatestApp?: () => Promise<{ mode: string }>;
 }
 
 declare global {

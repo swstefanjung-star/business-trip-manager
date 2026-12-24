@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Archive, Briefcase, Calendar, Cloud, Coins, LayoutDashboard } from 'lucide-react';
+import { Archive, Briefcase, Calendar, Cloud, Coins, LayoutDashboard, RefreshCw } from 'lucide-react';
 import {
   AllowancePolicy,
   ArchivedTripRecord,
@@ -25,6 +25,7 @@ import {
   setMeta,
 } from './services/storage/localDb';
 import { DEMO_DIRECTORY, createDemoTripBundle } from './utils/demoSeed';
+import { isElectronDesktop } from './utils/archivePackage';
 import { uid } from './utils/format';
 import { TripSidebarList } from './components/dashboard/TripSidebarList';
 import { TripCalendarView } from './components/dashboard/TripCalendarView';
@@ -56,6 +57,21 @@ export function App() {
   });
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [reloadingApp, setReloadingApp] = useState(false);
+
+  const handleRefreshApp = async () => {
+    setReloadingApp(true);
+    try {
+      if (isElectronDesktop() && window.electronArchive?.reloadLatestApp) {
+        await window.electronArchive.reloadLatestApp();
+      } else {
+        const base = window.location.href.split('?')[0];
+        window.location.replace(`${base}?v=${Date.now()}`);
+      }
+    } finally {
+      setTimeout(() => setReloadingApp(false), 1500);
+    }
+  };
 
   const loadAll = useCallback(async () => {
     const initialized = await getMeta<boolean>('seeded_v1');
@@ -246,6 +262,15 @@ export function App() {
                 </button>
               );
             })}
+            <button
+              onClick={() => void handleRefreshApp()}
+              disabled={reloadingApp}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 ml-1 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 whitespace-nowrap transition"
+              title="최신 버전으로 앱 화면 갱신 (캐시 초기화 후 새로고침)"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${reloadingApp ? 'animate-spin text-blue-700' : ''}`} />
+              <span className="hidden sm:inline">최신 갱신</span>
+            </button>
           </nav>
         </div>
       </header>
