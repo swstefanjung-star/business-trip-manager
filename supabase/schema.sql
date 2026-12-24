@@ -287,6 +287,7 @@ create table if not exists public.trip_reports (
   follow_up_plan text not null default '',
   issues_and_suggestions text not null default '',
   status text not null default 'draft' check (status in ('draft', 'completed')),
+  form_data jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
 );
 

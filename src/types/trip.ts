@@ -475,6 +475,13 @@ export interface TripReport {
   issuesAndSuggestions: string;
   status: 'draft' | 'completed';
   updatedAt: string;
+  // HI AIR Korea AD-018 공식 출장보고서 양식 확장 필드
+  destinationDisplay?: string; // 출 장 지 (예: Novenco China 또는 국가/도시)
+  officialBody?: string; // 출 장 내 용 통합 본문 (1. 출장 배경 및 목적 / 2. 주요 내용 / 3. 후속·차기 일정)
+  reportDate?: string; // 보고일자 (YYYY-MM-DD)
+  reporterName?: string; // 보고자 성명
+  formCode?: string; // 기본: AD-018
+  companyFooter?: string; // 기본: HI AIR Korea Co., Ltd.
 }
 
 export interface StoredFileMeta {

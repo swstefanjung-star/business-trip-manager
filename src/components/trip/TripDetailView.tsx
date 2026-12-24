@@ -414,7 +414,16 @@ export const TripDetailView: React.FC<Props> = ({
             </button>
           </div>
 
-          {reportSub === 'report' && <TripReportTab bundle={bundle} onChangeBundle={onChangeBundle} />}
+          {reportSub === 'report' && (
+            <TripReportTab
+              bundle={bundle}
+              onChangeBundle={onChangeBundle}
+              onGoMembers={() => {
+                setPreTripSub('members');
+                setTab('application');
+              }}
+            />
+          )}
           {reportSub === 'meetings' && (
             <MeetingMinutesTab
               bundle={bundle}

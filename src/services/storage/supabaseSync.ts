@@ -166,6 +166,14 @@ export async function pushFullTripToSupabase(bundle: TripBundle): Promise<{ ok: 
         follow_up_plan: bundle.report.followUpPlan,
         issues_and_suggestions: bundle.report.issuesAndSuggestions,
         status: bundle.report.status,
+        form_data: {
+          destinationDisplay: bundle.report.destinationDisplay,
+          officialBody: bundle.report.officialBody,
+          reportDate: bundle.report.reportDate,
+          reporterName: bundle.report.reporterName,
+          formCode: bundle.report.formCode,
+          companyFooter: bundle.report.companyFooter,
+        },
         updated_at: new Date().toISOString(),
       }),
       replaceChildRows(
@@ -825,6 +833,7 @@ export async function pullAllFromSupabase(): Promise<{ ok: boolean; message: str
         status: a.status,
       }));
 
+      const repForm = (repRes.data?.form_data || {}) as Record<string, unknown>;
       const report: TripReport = repRes.data
         ? {
             tripId: tid,
@@ -835,6 +844,12 @@ export async function pullAllFromSupabase(): Promise<{ ok: boolean; message: str
             issuesAndSuggestions: repRes.data.issues_and_suggestions || '',
             status: repRes.data.status || 'draft',
             updatedAt: repRes.data.updated_at,
+            destinationDisplay: (repForm.destinationDisplay as string | undefined) || undefined,
+            officialBody: (repForm.officialBody as string | undefined) || undefined,
+            reportDate: (repForm.reportDate as string | undefined) || undefined,
+            reporterName: (repForm.reporterName as string | undefined) || undefined,
+            formCode: (repForm.formCode as string | undefined) || undefined,
+            companyFooter: (repForm.companyFooter as string | undefined) || undefined,
           }
         : {
             tripId: tid,

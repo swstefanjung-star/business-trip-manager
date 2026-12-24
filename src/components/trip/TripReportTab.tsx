@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
-import { Check, Printer, RefreshCw, Sparkles } from 'lucide-react';
+import { Check, FileCheck2, FileText, Printer, RefreshCw, Sparkles } from 'lucide-react';
 import { EXPENSE_CATEGORY_LABELS, ExpenseCategory, REGION_GRADE_LABELS, TripBundle } from '../../types/trip';
 import { buildTripReportAiPrompt } from '../../utils/aiPromptCopy';
 import { calcTripDaysNights, formatKrw } from '../../utils/format';
+import { HiAirReportForm } from './HiAirReportForm';
 
 interface Props {
   bundle: TripBundle;
   onChangeBundle: (next: TripBundle) => Promise<void>;
+  onGoMembers?: () => void;
 }
 
-export const TripReportTab: React.FC<Props> = ({ bundle, onChangeBundle }) => {
+export const TripReportTab: React.FC<Props> = ({ bundle, onChangeBundle, onGoMembers }) => {
+  const [viewMode, setViewMode] = useState<'official' | 'detailed'>('official');
   const [copied, setCopied] = useState(false);
 
   const corpTotal = bundle.expenses
@@ -86,7 +89,39 @@ export const TripReportTab: React.FC<Props> = ({ bundle, onChangeBundle }) => {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 no-print">
+      {/* 양식 모드 전환 바 (AD-018 공식 양식 vs 상세 요약) */}
+      <div className="flex flex-wrap items-center gap-2 no-print">
+        <button
+          type="button"
+          onClick={() => setViewMode('official')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+            viewMode === 'official'
+              ? 'bg-blue-700 text-white'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <FileCheck2 className="w-3.5 h-3.5" />
+          공식 출장보고서 양식 (AD-018)
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('detailed')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+            viewMode === 'detailed'
+              ? 'bg-blue-700 text-white'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <FileText className="w-3.5 h-3.5" />
+          상세 보고서 (경비 요약 포함)
+        </button>
+      </div>
+
+      {viewMode === 'official' ? (
+        <HiAirReportForm bundle={bundle} onChangeBundle={onChangeBundle} onGoMembers={onGoMembers} />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 no-print">
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => void handleAutoCompile()}
@@ -229,7 +264,9 @@ export const TripReportTab: React.FC<Props> = ({ bundle, onChangeBundle }) => {
             </div>
           ))}
         </div>
-      </div>
+          </div>
+        </>
+      )}
     </div>
   );
 };
