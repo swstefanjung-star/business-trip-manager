@@ -3,7 +3,6 @@ import {
   AlertCircle,
   AlertTriangle,
   Camera,
-  Car,
   CheckCircle2,
   Coins,
   CreditCard,
@@ -45,7 +44,6 @@ import {
 import { fetchFreeExchangeRateToKrw } from '../../utils/exchangeRate';
 import { calcTripDaysNights, formatBytes, formatCurrency, formatKrw, uid } from '../../utils/format';
 import { compressImageFile } from '../../utils/imageCompress';
-import { getSavedMileageRateKrw } from '../settings/PoliciesAndDirectoryView';
 import { ErpSettlementForm } from './ErpSettlementForm';
 
 export type ExpenseSubTab = 'all' | 'corp' | 'personal' | 'allowances' | 'consolidated' | 'erp' | 'print';
@@ -105,14 +103,6 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
         : 'KRW';
   const localExchangeRate =
     localCurrency === 'KRW' ? 1 : bundle.trip.defaultExchangeRate > 1 ? bundle.trip.defaultExchangeRate : DEFAULT_USD_RATE_KRW;
-
-  // 국내 자차 마일리지 계산기 (QHSEI-030 첨부 2)
-  const [showMileageCalc, setShowMileageCalc] = useState(false);
-  const [mileageDate, setMileageDate] = useState(bundle.trip.startDate);
-  const [mileageRoute, setMileageRoute] = useState('');
-  const [mileageKm, setMileageKm] = useState<number>(0);
-  const [mileageRate, setMileageRate] = useState<number>(getSavedMileageRateKrw());
-  const [mileageTollKrw, setMileageTollKrw] = useState<number>(0);
 
   // 신규/수정 경비 입력 폼
   const [editingExpId, setEditingExpId] = useState<string | null>(null);
@@ -407,39 +397,6 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
     } else {
       setRateMsg('USD 환율 조회 실패 — 수동으로 입력해 주세요.');
     }
-  };
-
-  const handleAddMileageExpense = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (mileageKm <= 0 && mileageTollKrw <= 0) return;
-    const distanceFee = Math.round(mileageKm * mileageRate);
-    const total = distanceFee + Math.round(mileageTollKrw || 0);
-    const item: ExpenseItem = {
-      id: uid(),
-      tripId: bundle.trip.id,
-      date: mileageDate || bundle.trip.startDate,
-      settlementType: 'personal_cash',
-      tripMemberId: repMember?.id || bundle.members[0]?.id,
-      category: 'transport',
-      merchant: `자차 마일리지 (${mileageRoute.trim() || '국내 출장 운행'})`,
-      currency: 'KRW',
-      amountOriginal: total,
-      exchangeRate: 1,
-      amountKrw: total,
-      purpose: `QHSEI-030 자차 마일리지: ${mileageKm}km × ${mileageRate.toLocaleString()}원 = ${distanceFee.toLocaleString()}원${
-        mileageTollKrw > 0 ? ` + 통행료 ${mileageTollKrw.toLocaleString()}원` : ''
-      }`,
-      receiptStatus: mileageTollKrw > 0 ? 'missing' : 'not_required',
-      settlementStatus: 'draft',
-    };
-    await onChangeBundle({
-      ...bundle,
-      expenses: [...bundle.expenses, item],
-    });
-    setMileageRoute('');
-    setMileageKm(0);
-    setMileageTollKrw(0);
-    setShowMileageCalc(false);
   };
 
   const handleBulkApplyLocalRate = async () => {
@@ -886,78 +843,6 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
             </button>
           )}
 
-          {/* 국내 자차 마일리지 계산기 (QHSEI-030 첨부 2) */}
-          {showMileageCalc && (
-            <form
-              onSubmit={handleAddMileageExpense}
-              className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 space-y-3 text-xs"
-            >
-              <div className="flex items-center justify-between">
-                <div className="font-bold text-amber-950 flex items-center gap-1.5">
-                  <Car className="w-4 h-4 text-amber-700" />
-                  국내 자차 마일리지 교통비 자동 계산 (QHSEI-030 첨부 2)
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowMileageCalc(false)}
-                  className="text-slate-500 hover:text-slate-800"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-                <input
-                  type="date"
-                  value={mileageDate}
-                  onChange={(e) => setMileageDate(e.target.value)}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-                />
-                <input
-                  placeholder="운행 구간 (예: 김해 본사 ↔ 창원)"
-                  value={mileageRoute}
-                  onChange={(e) => setMileageRoute(e.target.value)}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-                />
-                <input
-                  type="number"
-                  placeholder="운행거리 (km)"
-                  value={mileageKm || ''}
-                  onChange={(e) => setMileageKm(Number(e.target.value) || 0)}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-                />
-                <input
-                  type="number"
-                  placeholder="km당 단가 (원)"
-                  value={mileageRate}
-                  onChange={(e) => setMileageRate(Number(e.target.value) || 0)}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-                />
-                <input
-                  type="number"
-                  placeholder="통행료 실비 (원)"
-                  value={mileageTollKrw || ''}
-                  onChange={(e) => setMileageTollKrw(Number(e.target.value) || 0)}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-                />
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-amber-900">
-                  계산 금액:{' '}
-                  <strong>
-                    {formatKrw(Math.round(mileageKm * mileageRate) + Math.round(mileageTollKrw || 0))}
-                  </strong>{' '}
-                  ({mileageKm}km × {mileageRate.toLocaleString()}원 + 통행료 {(mileageTollKrw || 0).toLocaleString()}원)
-                </div>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 rounded-lg bg-amber-700 text-white font-bold hover:bg-amber-800"
-                >
-                  개인 교통비로 등록
-                </button>
-              </div>
-            </form>
-          )}
-
           <form
             onSubmit={handleSubmitExpense}
             className={`bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 space-y-3 text-xs ${
@@ -1031,13 +916,6 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                     onChange={(e) => setForm({ ...form, pendingFile: e.target.files?.[0] || null })}
                   />
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setShowMileageCalc((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 font-semibold hover:bg-amber-100"
-                >
-                  <Car className="w-3.5 h-3.5" /> 자차 마일리지 ({mileageRate}원/km)
-                </button>
               </div>
             </div>
 

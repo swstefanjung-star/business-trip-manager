@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Archive, ArrowLeft, Briefcase, Calendar, Cloud, Coins, LayoutDashboard, RefreshCw } from 'lucide-react';
+import { Archive, ArrowLeft, Briefcase, Calendar, Cloud, LayoutDashboard, RefreshCw, Settings } from 'lucide-react';
 import {
   AllowancePolicy,
   ArchivedTripRecord,
@@ -408,7 +408,7 @@ export function App() {
               {[
                 { id: 'trips', label: '출장 리스트', icon: LayoutDashboard },
                 { id: 'calendar', label: '출장 달력', icon: Calendar },
-                { id: 'policies', label: '제수당·주소록', icon: Coins },
+                { id: 'policies', label: '설정', icon: Settings },
                 { id: 'archive', label: `PC 보관함 (${archives.length})`, icon: Archive },
                 { id: 'cloud', label: '클라우드·Gmail', icon: Cloud },
               ].map((item) => {
@@ -649,7 +649,7 @@ export function App() {
           {[
             { id: 'trips', label: '출장', icon: LayoutDashboard },
             { id: 'calendar', label: '달력', icon: Calendar },
-            { id: 'policies', label: '제수당', icon: Coins },
+            { id: 'policies', label: '설정', icon: Settings },
             { id: 'archive', label: '보관함', icon: Archive },
             { id: 'cloud', label: signedInEmail ? '연동' : '로그인', icon: Cloud },
           ].map((item) => {
