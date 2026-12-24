@@ -13,6 +13,7 @@ import {
   Printer,
   RefreshCw,
   Save,
+  Sparkles,
   Trash2,
   Upload,
   Users,
@@ -33,6 +34,7 @@ import {
   TripBundle,
   TripSettlementMeta,
 } from '../../types/trip';
+import { parseReceiptWithAi } from '../../services/ai/aiParseService';
 import { getFileBlob, saveFileBlob } from '../../services/storage/localDb';
 import {
   DEFAULT_USD_RATE_KRW,
@@ -90,6 +92,8 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
   const [receiptPageMode, setReceiptPageMode] = useState<'continuous' | 'by_date'>('by_date');
   const [receiptOnlyAttached, setReceiptOnlyAttached] = useState(false);
   const [rateMsg, setRateMsg] = useState('');
+  const [aiParsingReceipt, setAiParsingReceipt] = useState(false);
+  const [aiReceiptMsg, setAiReceiptMsg] = useState('');
   const [receiptUrls, setReceiptUrls] = useState<Record<string, string>>({});
 
   const isOverseasTrip = bundle.trip.regionGrade !== 'domestic';
@@ -336,6 +340,45 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
       setRateMsg(`${form.currency} 기준 환율 ${res.rate}원 (${res.date}, ECB) 반영됨`);
     } else {
       setRateMsg('환율 조회 실패 — 수동으로 입력해 주세요.');
+    }
+  };
+
+  const handleAiParseReceipt = async (targetFile?: File | null) => {
+    const file = targetFile ?? form.pendingFile;
+    if (!file) {
+      setAiReceiptMsg('먼저 영수증 사진을 촬영하거나 파일을 선택해 주세요.');
+      return;
+    }
+    setAiParsingReceipt(true);
+    setAiReceiptMsg('✨ AI가 영수증 날짜·가맹점·통화·금액을 판독 중입니다...');
+    try {
+      const parsed = await parseReceiptWithAi({ file, trip: bundle.trip });
+      const cur = (parsed.currency || localCurrency || 'KRW').toUpperCase();
+      let rate = cur === 'KRW' ? 1 : cur === localCurrency ? localExchangeRate : form.exchangeRate || 1400;
+      if (cur !== 'KRW') {
+        const fetched = await fetchFreeExchangeRateToKrw(cur);
+        if (fetched) rate = fetched.rate;
+      }
+      setForm((prev) => ({
+        ...prev,
+        pendingFile: file,
+        date: parsed.date && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date) ? parsed.date : prev.date,
+        merchant: parsed.merchant || prev.merchant,
+        currency: cur,
+        amountOriginal: typeof parsed.amountOriginal === 'number' && parsed.amountOriginal > 0 ? parsed.amountOriginal : prev.amountOriginal,
+        exchangeRate: rate,
+        category: parsed.category || prev.category,
+        settlementType: parsed.settlementType || prev.settlementType,
+        cardLabel: parsed.cardLabel || prev.cardLabel,
+        purpose: parsed.purpose || prev.purpose,
+      }));
+      setAiReceiptMsg(
+        `✅ AI 판독 완료! [${parsed.merchant || '가맹점'}] ${formatCurrency(parsed.amountOriginal || 0, cur)} · 내용 확인 후 [경비 등록]을 누르세요.`
+      );
+    } catch (err) {
+      setAiReceiptMsg(`AI 판독 실패: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setAiParsingReceipt(false);
     }
   };
 
@@ -945,16 +988,41 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowMileageCalc((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 font-semibold hover:bg-amber-100"
+                <label
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-700 text-white font-bold cursor-pointer hover:bg-indigo-800 shadow-xs ${
+                    aiParsingReceipt ? 'opacity-60 pointer-events-none' : ''
+                  }`}
                 >
-                  <Car className="w-3.5 h-3.5" /> 자차 마일리지 ({mileageRate}원/km)
-                </button>
-                <label className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-semibold cursor-pointer hover:bg-blue-100">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {aiParsingReceipt ? 'AI 판독 중...' : 'AI 영수증 촬영·자동입력'}
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      if (f) {
+                        setForm((prev) => ({ ...prev, pendingFile: f }));
+                        void handleAiParseReceipt(f);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                {form.pendingFile && (
+                  <button
+                    type="button"
+                    disabled={aiParsingReceipt}
+                    onClick={() => void handleAiParseReceipt(form.pendingFile)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold hover:bg-indigo-100 disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" /> 선택파일 AI 판독
+                  </button>
+                )}
+                <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-semibold cursor-pointer hover:bg-blue-100">
                   <Camera className="w-3.5 h-3.5" />
-                  {form.pendingFile ? `선택됨: ${form.pendingFile.name}` : '영수증 촬영 / 파일 선택'}
+                  {form.pendingFile ? `선택됨: ${form.pendingFile.name.slice(0, 14)}` : '영수증만 첨부'}
                   <input
                     type="file"
                     accept="image/*,application/pdf"
@@ -963,8 +1031,27 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                     onChange={(e) => setForm({ ...form, pendingFile: e.target.files?.[0] || null })}
                   />
                 </label>
+                <button
+                  type="button"
+                  onClick={() => setShowMileageCalc((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 font-semibold hover:bg-amber-100"
+                >
+                  <Car className="w-3.5 h-3.5" /> 자차 마일리지 ({mileageRate}원/km)
+                </button>
               </div>
             </div>
+
+            {aiReceiptMsg && (
+              <div
+                className={`rounded-lg px-3 py-2 text-xs font-semibold ${
+                  aiReceiptMsg.startsWith('AI 판독 실패')
+                    ? 'bg-rose-50 border border-rose-200 text-rose-800'
+                    : 'bg-indigo-50 border border-indigo-200 text-indigo-900'
+                }`}
+              >
+                {aiReceiptMsg}
+              </div>
+            )}
 
             {isOverseasTrip && (
               <div className="flex flex-wrap items-center justify-between gap-2 bg-sky-50/70 border border-sky-200 rounded-lg px-3 py-2">

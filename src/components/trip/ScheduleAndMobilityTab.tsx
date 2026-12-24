@@ -17,10 +17,12 @@ import {
   Plus,
   Receipt,
   Save,
+  Sparkles,
   Star,
   Trash2,
   Upload,
   Utensils,
+  X,
 } from 'lucide-react';
 import {
   RESTAURANT_TAG_LABELS,
@@ -34,6 +36,7 @@ import {
   TransportMode,
   TripBundle,
 } from '../../types/trip';
+import { ParsedScheduleItem, parseScheduleWithAi } from '../../services/ai/aiParseService';
 import { saveFileBlob } from '../../services/storage/localDb';
 import { formatBytes, formatKrw, listTripDates, uid } from '../../utils/format';
 import { compressImageFile } from '../../utils/imageCompress';
@@ -80,6 +83,14 @@ export const ScheduleAndMobilityTab: React.FC<Props> = ({
   const [calMonth, setCalMonth] = useState(initCalDate.getMonth());
   const [restTagFilter, setRestTagFilter] = useState<'all' | RestaurantTag>('all');
   const [toast, setToast] = useState('');
+
+  // AI 비정형 일정표 판독 상태
+  const [showAiSched, setShowAiSched] = useState(false);
+  const [aiSchedText, setAiSchedText] = useState('');
+  const [aiSchedFile, setAiSchedFile] = useState<File | null>(null);
+  const [aiSchedLoading, setAiSchedLoading] = useState(false);
+  const [aiSchedErr, setAiSchedErr] = useState('');
+  const [aiSchedDrafts, setAiSchedDrafts] = useState<(ParsedScheduleItem & { selected: boolean })[]>([]);
 
   // 일정 폼 (추가/수정)
   const [editingSchedId, setEditingSchedId] = useState<string | null>(null);
@@ -534,6 +545,169 @@ export const ScheduleAndMobilityTab: React.FC<Props> = ({
               </div>
             );
           })()}
+
+          {/* ✨ AI 비정형 일정표 자동 추출 (카톡·메일·이미지·PDF) */}
+          <div className="bg-indigo-50/60 border border-indigo-200 rounded-xl p-3.5 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-extrabold text-indigo-950">
+                <Sparkles className="w-4 h-4 text-indigo-700 shrink-0" />
+                AI 비정형 일정표 자동 등록 (텍스트 · 사진 · PDF)
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAiSched((v) => !v)}
+                className="px-2.5 py-1 rounded-lg bg-indigo-700 text-white font-bold hover:bg-indigo-800 whitespace-nowrap"
+              >
+                {showAiSched ? '닫기' : 'AI로 일정 추출'}
+              </button>
+            </div>
+
+            {showAiSched && (
+              <div className="space-y-2.5 pt-1">
+                <textarea
+                  rows={4}
+                  value={aiSchedText}
+                  onChange={(e) => setAiSchedText(e.target.value)}
+                  placeholder="카톡 대화, 이메일 본문, 메모 등 자유 형식의 일정을 그대로 붙여넣거나 아래에서 일정표 사진/PDF를 첨부하세요."
+                  className="w-full p-2.5 border border-indigo-200 rounded-lg bg-white focus:outline-none focus:border-indigo-500"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-300 bg-white text-indigo-900 font-semibold cursor-pointer hover:bg-indigo-50">
+                    <Upload className="w-3.5 h-3.5" />
+                    {aiSchedFile ? `첨부됨: ${aiSchedFile.name.slice(0, 20)}` : '일정표 사진 / PDF 첨부 (선택)'}
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      className="hidden"
+                      onChange={(e) => setAiSchedFile(e.target.files?.[0] || null)}
+                    />
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {aiSchedFile && (
+                      <button
+                        type="button"
+                        onClick={() => setAiSchedFile(null)}
+                        className="p-1.5 rounded border border-slate-300 bg-white text-slate-500"
+                        title="첨부 제거"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={aiSchedLoading || (!aiSchedText.trim() && !aiSchedFile)}
+                      onClick={async () => {
+                        setAiSchedLoading(true);
+                        setAiSchedErr('');
+                        try {
+                          const items = await parseScheduleWithAi({
+                            file: aiSchedFile,
+                            text: aiSchedText,
+                            trip: bundle.trip,
+                          });
+                          if (items.length === 0) {
+                            setAiSchedErr('일정을 찾지 못했습니다. 날짜나 시간이 포함된 내용을 넣어 다시 시도해 주세요.');
+                          } else {
+                            setAiSchedDrafts(items.map((it) => ({ ...it, selected: true })));
+                          }
+                        } catch (err) {
+                          setAiSchedErr(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setAiSchedLoading(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-4 py-1.5 rounded-lg bg-indigo-700 text-white font-bold hover:bg-indigo-800 disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {aiSchedLoading ? 'AI 판독 중...' : 'AI 일정 분석'}
+                    </button>
+                  </div>
+                </div>
+
+                {aiSchedErr && (
+                  <div className="text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 font-medium">
+                    {aiSchedErr}
+                  </div>
+                )}
+
+                {aiSchedDrafts.length > 0 && (
+                  <div className="bg-white rounded-lg border border-indigo-200 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-indigo-950">
+                        추출된 일정 {aiSchedDrafts.length}건 (등록할 항목 선택)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const picked = aiSchedDrafts.filter((d) => d.selected);
+                          if (picked.length === 0) return;
+                          const created: ScheduleItem[] = picked.map((d) => ({
+                            id: uid(),
+                            tripId: bundle.trip.id,
+                            date: d.date || bundle.trip.startDate,
+                            startTime: d.startTime || '09:00',
+                            endTime: d.endTime || '10:00',
+                            type: d.type || 'other',
+                            title: d.title,
+                            location: d.location || '',
+                            address: d.address || '',
+                            participantIds: bundle.members.map((m) => m.id),
+                            notes: d.notes || 'AI 비정형 일정판독으로 등록됨',
+                          }));
+                          await onChangeBundle({
+                            ...bundle,
+                            schedules: [...bundle.schedules, ...created],
+                          });
+                          setAiSchedDrafts([]);
+                          setAiSchedText('');
+                          setAiSchedFile(null);
+                          setShowAiSched(false);
+                          notify(`AI가 추출한 일정 ${created.length}건이 일정표에 등록되었습니다.`);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-bold hover:bg-emerald-800"
+                      >
+                        선택 {aiSchedDrafts.filter((d) => d.selected).length}건 일괄 등록
+                      </button>
+                    </div>
+                    <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                      {aiSchedDrafts.map((d, i) => (
+                        <label key={i} className="py-2 flex items-start gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={d.selected}
+                            onChange={(e) =>
+                              setAiSchedDrafts((prev) =>
+                                prev.map((row, idx) => (idx === i ? { ...row, selected: e.target.checked } : row))
+                              )
+                            }
+                            className="mt-0.5 accent-indigo-700"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-bold text-slate-700">{d.date}</span>
+                              <span className="font-mono text-blue-700 font-semibold">
+                                {d.startTime}~{d.endTime}
+                              </span>
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${TYPE_COLORS[d.type]}`}>
+                                {SCHEDULE_TYPE_LABELS[d.type]}
+                              </span>
+                            </div>
+                            <div className="font-bold text-slate-900 mt-0.5">{d.title}</div>
+                            {(d.location || d.notes) && (
+                              <div className="text-[11px] text-slate-500">
+                                {d.location}
+                                {d.notes ? ` · ${d.notes}` : ''}
+                              </div>
+                            )}
+                          </div>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           <form onSubmit={handleSubmitSchedule} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5 text-xs">
             <div className="flex items-center justify-between">

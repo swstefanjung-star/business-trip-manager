@@ -26,6 +26,12 @@ import {
   signInWithGoogle,
   signInWithMagicLink,
 } from '../../services/storage/supabaseClient';
+import {
+  AiKeyStatus,
+  deleteUserGeminiApiKey,
+  getAiParseStatus,
+  saveUserGeminiApiKey,
+} from '../../services/ai/aiParseService';
 import { pullAllFromSupabase, pushAllLocalToSupabase } from '../../services/storage/supabaseSync';
 import { buildGmailInboxUrl, getCollectionEmail, saveCollectionEmail } from '../../utils/emailParser';
 
@@ -51,15 +57,27 @@ export const CloudSettingsView: React.FC<Props> = ({ onSynced }) => {
   const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
   const [showGoogleGuide, setShowGoogleGuide] = useState(false);
   const [copiedCb, setCopiedCb] = useState(false);
+  const [aiStatus, setAiStatus] = useState<AiKeyStatus | null>(null);
+  const [geminiKeyInput, setGeminiKeyInput] = useState('');
+  const [aiSaving, setAiSaving] = useState(false);
+  const [aiMsg, setAiMsg] = useState('');
 
   const refreshAuth = async () => {
     const client = getSupabaseClient();
     if (!client) {
       setSignedInEmail('');
+      setAiStatus(null);
       return;
     }
     const { data } = await client.auth.getUser();
-    setSignedInEmail(data.user?.email || '');
+    const em = data.user?.email || '';
+    setSignedInEmail(em);
+    if (em) {
+      const st = await getAiParseStatus();
+      setAiStatus(st);
+    } else {
+      setAiStatus(null);
+    }
   };
 
   useEffect(() => {
@@ -435,6 +453,114 @@ export const CloudSettingsView: React.FC<Props> = ({ onSynced }) => {
                 {statusMsg}
               </div>
             )}
+          </div>
+        )}
+      </div>
+
+      {/* 1.5. AI 비정형 영수증·일정표 판독 (Gemini API 키 · Supabase 서버 안전 보관) */}
+      <div className="bg-white rounded-xl border border-indigo-200 p-4 sm:p-5 space-y-3 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
+            <Sparkles className="w-4 h-4 text-indigo-700" />
+            AI 비정형 영수증 · 일정표 판독 (Gemini)
+          </div>
+          {aiStatus?.configured ? (
+            <span className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              연동됨 ({aiStatus.model || 'gemini-helium'})
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-semibold">
+              미연동
+            </span>
+          )}
+        </div>
+
+        <p className="text-xs text-slate-600 leading-relaxed">
+          무료 Gemini API 키를 <strong>1회만 저장</strong>하면 Supabase 비공개 서버 금고에 안전하게 보관되며, PC·모바일 어디서든{' '}
+          <strong>영수증 사진 자동 판독</strong>과 <strong>비정형 일정표 자동 등록</strong>을 바로 쓸 수 있습니다.
+        </p>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <a
+            href="https://aistudio.google.com/apikey"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold hover:bg-indigo-100"
+          >
+            1단계: Google AI Studio 무료 키 발급 열기 <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+
+        {signedInEmail ? (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!geminiKeyInput.trim()) return;
+              setAiSaving(true);
+              setAiMsg('');
+              try {
+                const st = await saveUserGeminiApiKey(geminiKeyInput.trim());
+                setAiStatus(st);
+                setGeminiKeyInput('');
+                setAiMsg('✅ Gemini API 키가 Supabase 서버 금고에 안전하게 저장되었습니다! 이제 영수증·일정표 AI 판독을 바로 사용할 수 있습니다.');
+              } catch (err) {
+                setAiMsg(`저장 실패: ${err instanceof Error ? err.message : String(err)}`);
+              } finally {
+                setAiSaving(false);
+              }
+            }}
+            className="space-y-2 text-xs"
+          >
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="password"
+                value={geminiKeyInput}
+                onChange={(e) => setGeminiKeyInput(e.target.value)}
+                placeholder={
+                  aiStatus?.configured
+                    ? '새 Gemini API 키로 교체할 경우에만 입력 (AIza...)'
+                    : '2단계: 발급받은 Gemini API 키 붙여넣기 (AIza...)'
+                }
+                className="flex-1 px-3 py-2 border border-slate-300 rounded-lg"
+              />
+              <button
+                type="submit"
+                disabled={aiSaving || !geminiKeyInput.trim()}
+                className="px-4 py-2 font-bold rounded-lg bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 whitespace-nowrap"
+              >
+                {aiSaving ? '저장 중...' : '서버에 안전 저장'}
+              </button>
+              {aiStatus?.configured && aiStatus.source === 'user_vault' && (
+                <button
+                  type="button"
+                  disabled={aiSaving}
+                  onClick={async () => {
+                    if (!window.confirm('저장된 Gemini API 키를 삭제할까요?')) return;
+                    setAiSaving(true);
+                    try {
+                      const st = await deleteUserGeminiApiKey();
+                      setAiStatus(st);
+                      setAiMsg('저장된 API 키가 삭제되었습니다.');
+                    } finally {
+                      setAiSaving(false);
+                    }
+                  }}
+                  className="px-3 py-2 font-medium rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  키 삭제
+                </button>
+              )}
+            </div>
+            {aiMsg && (
+              <div className="text-xs font-medium text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2">
+                {aiMsg}
+              </div>
+            )}
+          </form>
+        ) : (
+          <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+            위에서 먼저 클라우드 계정에 로그인하시면 Gemini API 키를 안전하게 등록할 수 있습니다.
           </div>
         )}
       </div>
