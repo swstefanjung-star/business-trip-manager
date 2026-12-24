@@ -262,7 +262,7 @@ export const QuickIntakeModal: React.FC<Props> = ({
       exchangeRate: place.exchangeRate,
       includeFlight: Boolean(p.flight),
       includeHotel: Boolean(p.hotel),
-      includeExpense: Boolean(p.expense),
+      includeExpense: Boolean(p.expense && !p.flight),
       includeSchedule: Boolean(p.schedule),
       includePrimaryMember: true,
     });
@@ -768,6 +768,11 @@ export const QuickIntakeModal: React.FC<Props> = ({
                           className="accent-emerald-700"
                         />
                         결제금액 ({formatCurrency(parsed.expense.amountOriginal, parsed.expense.currency)})
+                        {parsed.flight && (
+                          <span className="text-[10px] text-purple-700 font-normal">
+                            — 항공권 회사 직접정산 기본 제외 (직접 결제 시 체크)
+                          </span>
+                        )}
                       </label>
                     )}
                     <label className="inline-flex items-center gap-1 font-semibold cursor-pointer">

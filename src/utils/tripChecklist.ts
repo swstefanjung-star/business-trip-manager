@@ -384,25 +384,26 @@ export function evaluateTripChecklists(bundle: TripBundle): FullTripChecklistEva
     });
   }
 
-  // 2-3. 경비 실비 등록 및 영수증 증빙 첨부
+  // 2-3. 경비 실비 등록 및 영수증 증빙 첨부 (회사 직접결제 항공권 등 정산 제외 항목은 제외)
   {
     const id = 'post_expenses';
-    const expCount = bundle.expenses.length;
-    const missingReceipts = bundle.expenses.filter((e) => e.receiptStatus === 'missing').length;
+    const settleable = bundle.expenses.filter((e) => e.settlementType !== 'company_direct');
+    const expCount = settleable.length;
+    const missingReceipts = settleable.filter((e) => e.receiptStatus === 'missing').length;
     const done = expCount > 0 && missingReceipts === 0;
     const hasWarn = expCount > 0 && missingReceipts > 0;
-    const totalExpKrw = bundle.expenses.reduce((s, e) => s + e.amountKrw, 0);
+    const totalExpKrw = settleable.reduce((s, e) => s + e.amountKrw, 0);
     const ev = done
-      ? `경비 ${expCount}건 · 추정 ${formatKrw(totalExpKrw)} (영수증 확인 완료)`
+      ? `정산 경비 ${expCount}건 · 추정 ${formatKrw(totalExpKrw)} (영수증 확인 완료)`
       : hasWarn
-        ? `경비 ${expCount}건 중 영수증 미첨부 ${missingReceipts}건`
+        ? `정산 경비 ${expCount}건 중 영수증 미첨부 ${missingReceipts}건`
         : '';
     const r = applyOverride(id, done, hasWarn, ev, '실비 경비·영수증 미등록');
     postItems.push({
       id,
       phase: 'post',
       label: '실비 경비 등록 · 영수증 증빙 첨부',
-      description: '법인카드(현지통화/국내 KRW)·개인카드 영수증 등록 및 사진 첨부',
+      description: '법인카드(현지통화/국내 KRW)·개인카드 영수증 등록 및 사진 첨부 (회사 직접결제 항공권 제외)',
       autoLinked: true,
       autoCompleted: done,
       ...r,
@@ -410,16 +411,17 @@ export function evaluateTripChecklists(bundle: TripBundle): FullTripChecklistEva
     });
   }
 
-  // 2-3.5. 법인카드 반납 (출장경비 등록 시 자동 완성 처리)
+  // 2-3.5. 법인카드 반납 (정산 대상 출장경비 등록 시 자동 완성 처리)
   {
     const id = 'post_corp_card_return';
-    const expCount = bundle.expenses.length;
-    const corpCount = bundle.expenses.filter((e) => e.settlementType === 'corporate_card').length;
+    const settleable = bundle.expenses.filter((e) => e.settlementType !== 'company_direct');
+    const expCount = settleable.length;
+    const corpCount = settleable.filter((e) => e.settlementType === 'corporate_card').length;
     const done = expCount > 0;
     const ev = done
       ? corpCount > 0
-        ? `출장경비 ${expCount}건(법인카드 ${corpCount}건) 등록됨 → 법인카드 반납 자동 완료`
-        : `출장경비 ${expCount}건 등록됨 → 법인카드 반납 자동 완료`
+        ? `정산 경비 ${expCount}건(법인카드 ${corpCount}건) 등록됨 → 법인카드 반납 자동 완료`
+        : `정산 경비 ${expCount}건 등록됨 → 법인카드 반납 자동 완료`
       : '';
     const r = applyOverride(
       id,

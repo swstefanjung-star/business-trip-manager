@@ -145,7 +145,11 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
 
   const sortedAllExpenses = [...bundle.expenses].sort((a, b) => a.date.localeCompare(b.date));
   const corpExpenses = sortedAllExpenses.filter((e) => e.settlementType === 'corporate_card');
-  const personalExpenses = sortedAllExpenses.filter((e) => e.settlementType !== 'corporate_card');
+  const personalExpenses = sortedAllExpenses.filter(
+    (e) => e.settlementType === 'personal_card' || e.settlementType === 'personal_cash'
+  );
+  const companyDirectExpenses = sortedAllExpenses.filter((e) => e.settlementType === 'company_direct');
+  const settleableExpenses = sortedAllExpenses.filter((e) => e.settlementType !== 'company_direct');
 
   const formatCurrencyBreakdown = (items: ExpenseItem[]): string => {
     if (items.length === 0) return '';
@@ -162,6 +166,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
 
   const corpTotal = corpExpenses.reduce((s, e) => s + e.amountKrw, 0);
   const personalTotal = personalExpenses.reduce((s, e) => s + e.amountKrw, 0);
+  const companyDirectTotal = companyDirectExpenses.reduce((s, e) => s + e.amountKrw, 0);
   const allowanceTotal = bundle.allowances.reduce((s, a) => s + a.totalKrw, 0);
   const grandTotal = corpTotal + personalTotal + allowanceTotal;
   const netCompanyPayout = Math.max(0, personalTotal + allowanceTotal - (bundle.trip.advancePaymentKrw || 0));
@@ -218,16 +223,18 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
     }, {})
   );
 
-  // 경비 분류별 소계
+  // 경비 분류별 소계 (정산 대상만 집계 — 회사 직접결제 항공권 등 제외)
   const byCategory = (Object.keys(EXPENSE_CATEGORY_LABELS) as ExpenseCategory[])
     .map((cat) => {
-      const rows = bundle.expenses.filter((e) => e.category === cat);
+      const rows = settleableExpenses.filter((e) => e.category === cat);
       return {
         category: cat,
         label: EXPENSE_CATEGORY_LABELS[cat],
         count: rows.length,
         corpKrw: rows.filter((r) => r.settlementType === 'corporate_card').reduce((s, r) => s + r.amountKrw, 0),
-        personalKrw: rows.filter((r) => r.settlementType !== 'corporate_card').reduce((s, r) => s + r.amountKrw, 0),
+        personalKrw: rows
+          .filter((r) => r.settlementType === 'personal_card' || r.settlementType === 'personal_cash')
+          .reduce((s, r) => s + r.amountKrw, 0),
         totalKrw: rows.reduce((s, r) => s + r.amountKrw, 0),
       };
     })
@@ -267,10 +274,10 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
 
   // 숙박비 & 식비 한도 초과 여부 체크 (QHSEI-030 기준, 임원 한도 0 = 무제한 실비)
   const { days, nights } = calcTripDaysNights(bundle.trip.startDate, bundle.trip.endDate);
-  const totalLodgingExpenseKrw = bundle.expenses
+  const totalLodgingExpenseKrw = settleableExpenses
     .filter((e) => e.category === 'lodging')
     .reduce((s, e) => s + e.amountKrw, 0);
-  const totalMealExpenseKrw = bundle.expenses
+  const totalMealExpenseKrw = settleableExpenses
     .filter((e) => e.category === 'meal')
     .reduce((s, e) => s + e.amountKrw, 0);
 
@@ -490,7 +497,11 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
       approvalNo: form.settlementType === 'corporate_card' ? form.approvalNo : undefined,
       attendees: form.attendees,
       purpose: form.purpose,
-      receiptStatus: receiptFileId ? 'attached' : existing?.receiptStatus || 'missing',
+      receiptStatus: receiptFileId
+        ? 'attached'
+        : form.settlementType === 'company_direct'
+          ? 'not_required'
+          : existing?.receiptStatus || 'missing',
       receiptFileId,
       receiptFileName,
       settlementStatus: form.settlementStatus,
@@ -640,9 +651,14 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
           </div>
         </div>
         <div className="col-span-2 lg:col-span-1 bg-slate-900 text-white rounded-xl p-3.5">
-          <div className="text-[11px] text-slate-300 font-semibold">출장 총 경비</div>
+          <div className="text-[11px] text-slate-300 font-semibold">출장 정산 총 경비</div>
           <div className="text-lg font-extrabold mt-1">{formatKrw(grandTotal)}</div>
           <div className="text-[11px] text-slate-400 mt-0.5">법인 + 개인실비 + 제수당</div>
+          {companyDirectTotal > 0 && (
+            <div className="text-[10px] text-purple-300 mt-0.5">
+              회사 직접결제(제외): {formatKrw(companyDirectTotal)}
+            </div>
+          )}
         </div>
       </div>
 
@@ -729,7 +745,13 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 no-print">
         <div className="flex flex-wrap gap-2">
           {[
-            { id: 'all', label: `전체 실비 (${bundle.expenses.length})` },
+            {
+              id: 'all',
+              label:
+                companyDirectExpenses.length > 0
+                  ? `전체 실비 (${settleableExpenses.length} · 제외 ${companyDirectExpenses.length})`
+                  : `전체 실비 (${settleableExpenses.length})`,
+            },
             { id: 'corp', label: `법인카드 정산 (${corpExpenses.length})` },
             { id: 'personal', label: `개인 실비·환급 (${personalExpenses.length})` },
             { id: 'allowances', label: `직급별 제수당 (${bundle.allowances.length}명)` },
@@ -960,6 +982,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                 <option value="corporate_card">법인카드 정산분</option>
                 <option value="personal_card">개인카드 (환급용)</option>
                 <option value="personal_cash">개인현금 (환급용)</option>
+                <option value="company_direct">회사 직접결제 (항공권 등 · 정산 제외)</option>
               </select>
               <input
                 type="date"
@@ -1145,15 +1168,28 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {displayedExpenses.map((ex) => (
-                  <tr key={ex.id} className={editingExpId === ex.id ? 'bg-blue-50/70' : 'hover:bg-slate-50'}>
+                {displayedExpenses.map((ex) => {
+                  const isCompanyDirect = ex.settlementType === 'company_direct';
+                  return (
+                  <tr
+                    key={ex.id}
+                    className={
+                      editingExpId === ex.id
+                        ? 'bg-blue-50/70'
+                        : isCompanyDirect
+                          ? 'bg-purple-50/35 hover:bg-purple-50/60'
+                          : 'hover:bg-slate-50'
+                    }
+                  >
                     <td className="px-3 py-2.5 whitespace-nowrap font-mono">{ex.date}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
                       <span
                         className={`px-2 py-0.5 rounded-full font-semibold ${
                           ex.settlementType === 'corporate_card'
                             ? 'bg-slate-100 text-slate-800'
-                            : 'bg-blue-100 text-blue-800'
+                            : isCompanyDirect
+                              ? 'bg-purple-100 text-purple-800 border border-purple-200'
+                              : 'bg-blue-100 text-blue-800'
                         }`}
                       >
                         {SETTLEMENT_TYPE_LABELS[ex.settlementType]}
@@ -1172,7 +1208,7 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                     <td className="px-3 py-2.5 text-right whitespace-nowrap">
                       {ex.currency !== 'KRW' ? (
                         <>
-                          <div className="font-extrabold text-blue-900">
+                          <div className={`font-extrabold ${isCompanyDirect ? 'text-purple-800' : 'text-blue-900'}`}>
                             {formatCurrency(ex.amountOriginal, ex.currency)}
                           </div>
                           <div className="text-[10px] text-slate-600">
@@ -1187,11 +1223,19 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                         </>
                       ) : (
                         <>
-                          <div className="font-bold text-slate-900">{formatKrw(ex.amountKrw)}</div>
-                          {isOverseasTrip && (
-                            <span className="inline-block text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
-                              국내 KRW
+                          <div className={`font-bold ${isCompanyDirect ? 'text-purple-800' : 'text-slate-900'}`}>
+                            {formatKrw(ex.amountKrw)}
+                          </div>
+                          {isCompanyDirect ? (
+                            <span className="inline-block text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-medium">
+                              정산 제외(참고)
                             </span>
+                          ) : (
+                            isOverseasTrip && (
+                              <span className="inline-block text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
+                                국내 KRW
+                              </span>
+                            )
                           )}
                         </>
                       )}
@@ -1225,6 +1269,8 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                           >
                             <Paperclip className="w-3 h-3" /> 보기
                           </button>
+                        ) : isCompanyDirect || ex.receiptStatus === 'not_required' ? (
+                          <span className="text-slate-500 text-[11px] font-medium">증빙 불필요</span>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
                             <AlertCircle className="w-3.5 h-3.5" /> 미첨부
@@ -1267,7 +1313,8 @@ export const ExpensesAndAllowanceTab: React.FC<Props> = ({
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

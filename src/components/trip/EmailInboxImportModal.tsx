@@ -138,7 +138,7 @@ export const EmailInboxImportModal: React.FC<Props> = ({ bundle, onClose, onChan
     `방문지: ${bundle.trip.destinationCountry} ${bundle.trip.destinationCity} (${bundle.trip.organization})`,
     `출장자(${bundle.members.length}명): ${bundle.members.map((m) => `${m.nameKr}(${m.rank})`).join(', ')}`,
     `법인카드 합계: ${formatKrw(bundle.expenses.filter((e) => e.settlementType === 'corporate_card').reduce((s, e) => s + e.amountKrw, 0))}`,
-    `개인실비+제수당 합계: ${formatKrw(bundle.expenses.filter((e) => e.settlementType !== 'corporate_card').reduce((s, e) => s + e.amountKrw, 0) + bundle.allowances.reduce((s, a) => s + a.totalKrw, 0))}`,
+    `개인실비+제수당 합계: ${formatKrw(bundle.expenses.filter((e) => e.settlementType === 'personal_card' || e.settlementType === 'personal_cash').reduce((s, e) => s + e.amountKrw, 0) + bundle.allowances.reduce((s, a) => s + a.totalKrw, 0))}`,
     '',
     '[결과 보고 요약]',
     bundle.report.summary || '(미작성)',

@@ -99,8 +99,10 @@ export function evaluateTripCompleteness(bundle: TripBundle): TripCompletenessSu
     });
   }
 
-  // 7. 영수증 미첨부
-  const missingReceipts = bundle.expenses.filter((e) => e.receiptStatus === 'missing').length;
+  // 7. 영수증 미첨부 (회사 직접결제 제외)
+  const missingReceipts = bundle.expenses.filter(
+    (e) => e.settlementType !== 'company_direct' && e.receiptStatus === 'missing'
+  ).length;
   if (missingReceipts > 0) {
     missing.push({
       id: 'receipts',

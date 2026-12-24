@@ -37,7 +37,7 @@ export function buildTripReportAiPrompt(bundle: TripBundle): string {
     .filter((e) => e.settlementType === 'corporate_card')
     .reduce((s, e) => s + e.amountKrw, 0);
   const personalSum = bundle.expenses
-    .filter((e) => e.settlementType !== 'corporate_card')
+    .filter((e) => e.settlementType === 'personal_card' || e.settlementType === 'personal_cash')
     .reduce((s, e) => s + e.amountKrw, 0);
   const allowanceSum = bundle.allowances.reduce((s, a) => s + a.totalKrw, 0);
 

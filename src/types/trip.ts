@@ -33,7 +33,15 @@ export type TransportMode =
 
 export type RestaurantTag = 'business' | 'team' | 'solo' | 'quick';
 
-export type SettlementType = 'corporate_card' | 'personal_card' | 'personal_cash';
+export type SettlementType = 'corporate_card' | 'personal_card' | 'personal_cash' | 'company_direct';
+
+export function isPersonalSettlement(type: SettlementType): boolean {
+  return type === 'personal_card' || type === 'personal_cash';
+}
+
+export function isSettleableExpense(expense: { settlementType: SettlementType }): boolean {
+  return expense.settlementType !== 'company_direct';
+}
 
 export type ExpenseCategory =
   | 'transport'
@@ -585,6 +593,7 @@ export const SETTLEMENT_TYPE_LABELS: Record<SettlementType, string> = {
   corporate_card: '법인카드 정산',
   personal_card: '개인카드 (환급)',
   personal_cash: '개인현금 (환급)',
+  company_direct: '회사 직접결제 (정산 제외)',
 };
 
 export const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {

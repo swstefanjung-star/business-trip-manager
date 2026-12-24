@@ -283,7 +283,9 @@ export function buildErpDetailRows(bundle: TripBundle): ErpDetailRow[] {
   const remarkMap = erp.expenseRemarkOverrides || {};
   const groupMap = erp.expenseGroupOverrides || {};
 
-  const sortedExpenses = [...bundle.expenses].sort((a, b) => a.date.localeCompare(b.date));
+  const sortedExpenses = [...bundle.expenses]
+    .filter((ex) => ex.settlementType !== 'company_direct')
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   const expenseRows: ErpDetailRow[] = sortedExpenses.map((ex) => {
     const group: ErpExpenseGroup = groupMap[ex.id] || mapCategoryToErpGroup(ex.category);
@@ -305,7 +307,7 @@ export function buildErpDetailRows(bundle: TripBundle): ErpDetailRow[] {
       cardNumber,
       remark,
       group,
-      settlementType: ex.settlementType,
+      settlementType: ex.settlementType as 'corporate_card' | 'personal_card' | 'personal_cash',
     };
   });
 

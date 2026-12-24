@@ -204,7 +204,12 @@ export const HotelReservationTab: React.FC<Props> = ({ bundle, onChangeBundle, o
           id: uid(),
           tripId: bundle.trip.id,
           date: h.checkInDate,
-          settlementType: h.paymentMethod === 'personal_card' ? 'personal_card' : 'corporate_card',
+          settlementType:
+            h.paymentMethod === 'personal_card'
+              ? 'personal_card'
+              : h.paymentMethod === 'company_prepaid'
+                ? 'company_direct'
+                : 'corporate_card',
           tripMemberId: h.guestMemberIds[0] || bundle.members[0]?.id,
           category: 'lodging',
           merchant: `${h.hotelName} (${nights}박)`,
@@ -213,7 +218,7 @@ export const HotelReservationTab: React.FC<Props> = ({ bundle, onChangeBundle, o
           exchangeRate: h.exchangeRate,
           amountKrw: h.totalAmountKrw,
           purpose: `출장 숙박 (${h.roomType}) · 예약번호 ${h.confirmationNo}`,
-          receiptStatus: h.fileId ? 'attached' : 'missing',
+          receiptStatus: h.fileId ? 'attached' : h.paymentMethod === 'company_prepaid' ? 'not_required' : 'missing',
           receiptFileId: h.fileId,
           receiptFileName: h.fileName,
           settlementStatus: 'draft',

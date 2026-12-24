@@ -15,11 +15,12 @@ export const TripReportTab: React.FC<Props> = ({ bundle, onChangeBundle, onGoMem
   const [viewMode, setViewMode] = useState<'official' | 'detailed'>('official');
   const [copied, setCopied] = useState(false);
 
-  const corpTotal = bundle.expenses
+  const settleableExpenses = bundle.expenses.filter((e) => e.settlementType !== 'company_direct');
+  const corpTotal = settleableExpenses
     .filter((e) => e.settlementType === 'corporate_card')
     .reduce((s, e) => s + e.amountKrw, 0);
-  const personalTotal = bundle.expenses
-    .filter((e) => e.settlementType !== 'corporate_card')
+  const personalTotal = settleableExpenses
+    .filter((e) => e.settlementType === 'personal_card' || e.settlementType === 'personal_cash')
     .reduce((s, e) => s + e.amountKrw, 0);
   const allowanceTotal = bundle.allowances.reduce((s, a) => s + a.totalKrw, 0);
   const grandTotal = corpTotal + personalTotal + allowanceTotal;
@@ -27,7 +28,7 @@ export const TripReportTab: React.FC<Props> = ({ bundle, onChangeBundle, onGoMem
 
   const byCategory = (Object.keys(EXPENSE_CATEGORY_LABELS) as ExpenseCategory[])
     .map((cat) => {
-      const rows = bundle.expenses.filter((e) => e.category === cat);
+      const rows = settleableExpenses.filter((e) => e.category === cat);
       return {
         cat,
         label: EXPENSE_CATEGORY_LABELS[cat],

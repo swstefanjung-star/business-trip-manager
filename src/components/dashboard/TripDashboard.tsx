@@ -236,7 +236,7 @@ export const TripDashboard: React.FC<Props> = ({
               .filter((e) => e.settlementType === 'corporate_card')
               .reduce((s, e) => s + e.amountKrw, 0);
             const personalSum = b.expenses
-              .filter((e) => e.settlementType !== 'corporate_card')
+              .filter((e) => e.settlementType === 'personal_card' || e.settlementType === 'personal_cash')
               .reduce((s, e) => s + e.amountKrw, 0);
             const allowanceSum = b.allowances.reduce((s, a) => s + a.totalKrw, 0);
             const chk = evaluateTripChecklists(b);

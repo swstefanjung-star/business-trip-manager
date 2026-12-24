@@ -227,13 +227,13 @@ create table if not exists public.meeting_minutes (
   updated_at timestamptz not null default now()
 );
 
--- 13. 출장 경비 및 영수증 (법인카드 / 개인카드 / 개인현금)
+-- 13. 출장 경비 및 영수증 (법인카드 / 개인카드 / 개인현금 / 회사 직접결제-정산제외)
 create table if not exists public.expenses (
   id text primary key,
   user_id uuid not null references auth.users(id) on delete cascade,
   trip_id text not null references public.trips(id) on delete cascade,
   date date not null,
-  settlement_type text not null check (settlement_type in ('corporate_card', 'personal_card', 'personal_cash')),
+  settlement_type text not null check (settlement_type in ('corporate_card', 'personal_card', 'personal_cash', 'company_direct')),
   trip_member_id text references public.trip_members(id) on delete set null,
   category text not null default 'other',
   merchant text not null default '',
