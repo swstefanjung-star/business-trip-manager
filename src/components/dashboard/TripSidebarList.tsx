@@ -3,8 +3,8 @@ import {
   AlertTriangle,
   Calendar,
   HardDrive,
+  Mail,
   MapPin,
-  Plane,
   Plus,
   Trash2,
   Users,
@@ -117,9 +117,9 @@ export const TripSidebarList: React.FC<Props> = ({
             <button
               onClick={onOpenQuickIntake}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
-              title="항공권·호텔·메일 중 먼저 온 것부터 등록"
+              title="Gmail 접수 메일로 출장 임의생성 또는 기존 출장에 반영"
             >
-              <Plane className="w-3 h-3" /> 빠른접수
+              <Mail className="w-3 h-3" /> Gmail접수
             </button>
             <button
               onClick={() => setShowNew(true)}

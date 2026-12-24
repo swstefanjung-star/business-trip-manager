@@ -563,8 +563,17 @@ export function App() {
 
       {showQuickIntake && (
         <QuickIntakeModal
+          bundles={bundles}
+          directory={directory}
+          policies={policies}
           onClose={() => setShowQuickIntake(false)}
           onCreateBundle={handleCreateQuickBundle}
+          onMergeIntoTrip={async (nextBundle) => {
+            await handleChangeBundle(nextBundle);
+            setSelectedTripId(nextBundle.trip.id);
+            setMobileShowDetail(true);
+            setNav('trips');
+          }}
         />
       )}
     </div>
