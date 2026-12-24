@@ -2,10 +2,11 @@ import { RegionGrade, TripBundle } from '../types/trip';
 import { checkPassportExpiryWarning } from './format';
 
 export type JumpTarget = {
-  mainTab: 'application' | 'flights' | 'hotels' | 'schedule' | 'report' | 'docs';
+  mainTab: 'checklist' | 'application' | 'flights' | 'hotels' | 'schedule' | 'report' | 'docs';
   preTripSub?: 'application' | 'members' | 'flights' | 'passports' | 'entry';
   scheduleSub?: 'guide' | 'timeline' | 'routes' | 'restaurants';
   reportSub?: 'report' | 'meetings' | 'expenses';
+  expenseSub?: 'all' | 'corp' | 'personal' | 'allowances' | 'consolidated' | 'erp' | 'print';
 };
 
 export interface MissingFieldItem {
@@ -159,11 +160,12 @@ export function inferDestinationFromAirport(codeRaw: string): {
     FRA: { country: '독일', city: '프랑크푸르트', regionGrade: 'overseas_a', currency: 'EUR', exchangeRate: 1500 },
     MUC: { country: '독일', city: '뮌헨', regionGrade: 'overseas_a', currency: 'EUR', exchangeRate: 1500 },
     AMS: { country: '네덜란드', city: '암스테르담', regionGrade: 'overseas_a', currency: 'EUR', exchangeRate: 1500 },
+    OSL: { country: '노르웨이', city: '오슬로', regionGrade: 'overseas_a', currency: 'NOK', exchangeRate: 130 },
     SIN: { country: '싱가포르', city: '싱가포르', regionGrade: 'overseas_a', currency: 'SGD', exchangeRate: 1030 },
     HKG: { country: '홍콩', city: '홍콩', regionGrade: 'overseas_a', currency: 'HKD', exchangeRate: 178 },
     TPE: { country: '대만', city: '타이베이', regionGrade: 'overseas_b', currency: 'TWD', exchangeRate: 43 },
-    PVG: { country: '중국', city: '상하이', regionGrade: 'overseas_a', currency: 'CNY', exchangeRate: 192 },
-    PEK: { country: '중국', city: '베이징', regionGrade: 'overseas_a', currency: 'CNY', exchangeRate: 192 },
+    PVG: { country: '중국', city: '상하이', regionGrade: 'overseas_b', currency: 'CNY', exchangeRate: 192 },
+    PEK: { country: '중국', city: '베이징', regionGrade: 'overseas_b', currency: 'CNY', exchangeRate: 192 },
     HAN: { country: '베트남', city: '하노이', regionGrade: 'overseas_b', currency: 'VND', exchangeRate: 0.055 },
     SGN: { country: '베트남', city: '호치민', regionGrade: 'overseas_b', currency: 'VND', exchangeRate: 0.055 },
     BKK: { country: '태국', city: '방콕', regionGrade: 'overseas_b', currency: 'THB', exchangeRate: 40 },

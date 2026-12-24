@@ -5,6 +5,7 @@ import {
   Building2,
   Calendar,
   CheckCircle2,
+  ClipboardCheck,
   CloudUpload,
   FileAudio,
   FileCheck2,
@@ -28,6 +29,7 @@ import { isSupabaseConfigured } from '../../services/storage/supabaseClient';
 import { pushFullTripToSupabase } from '../../services/storage/supabaseSync';
 import { calcTripDaysNights, uid } from '../../utils/format';
 import { resolveCountryGuide } from '../../utils/countryGuide';
+import { evaluateTripChecklists } from '../../utils/tripChecklist';
 import { JumpTarget, evaluateTripCompleteness } from '../../utils/tripCompleteness';
 import { DestinationWeather, describeWeatherCode, fetchFreeDestinationWeather } from '../../utils/weatherAndGeo';
 import { CountryFlag } from '../common/CountryFlag';
@@ -35,10 +37,11 @@ import { PreTripTab } from './PreTripTab';
 import { HotelReservationTab } from './HotelReservationTab';
 import { ScheduleAndMobilityTab } from './ScheduleAndMobilityTab';
 import { MeetingMinutesTab } from './MeetingMinutesTab';
-import { ExpensesAndAllowanceTab } from './ExpensesAndAllowanceTab';
+import { ExpenseSubTab, ExpensesAndAllowanceTab } from './ExpensesAndAllowanceTab';
 import { TripReportTab } from './TripReportTab';
 import { RelatedDocsTab } from './RelatedDocsTab';
 import { EmailInboxImportModal } from './EmailInboxImportModal';
+import { TripChecklistTab } from './TripChecklistTab';
 
 interface Props {
   bundle: TripBundle;
@@ -52,7 +55,7 @@ interface Props {
   onPreviewFile: (fileId: string) => void;
 }
 
-type MainTabId = 'application' | 'flights' | 'hotels' | 'schedule' | 'report' | 'docs';
+type MainTabId = 'checklist' | 'application' | 'flights' | 'hotels' | 'schedule' | 'report' | 'docs';
 type ReportSubId = 'report' | 'meetings' | 'expenses';
 
 export const TripDetailView: React.FC<Props> = ({
@@ -66,9 +69,10 @@ export const TripDetailView: React.FC<Props> = ({
   onRefreshGlobal,
   onPreviewFile,
 }) => {
-  const [tab, setTab] = useState<MainTabId>('application');
+  const [tab, setTab] = useState<MainTabId>('checklist');
   const [preTripSub, setPreTripSub] = useState<'members' | 'application' | 'passports' | 'flights' | 'entry' | undefined>(undefined);
   const [reportSub, setReportSub] = useState<ReportSubId>('report');
+  const [expenseSub, setExpenseSub] = useState<ExpenseSubTab | undefined>(undefined);
   const [scheduleInitialSub, setScheduleInitialSub] = useState<'guide' | 'timeline' | 'routes' | 'restaurants'>('guide');
   const [focusedMinuteId, setFocusedMinuteId] = useState<string | null>(null);
   const [syncMsg, setSyncMsg] = useState('');
@@ -77,12 +81,14 @@ export const TripDetailView: React.FC<Props> = ({
 
   const guide = resolveCountryGuide(bundle.trip.destinationCountry, bundle.trip.destinationCity);
   const completeness = evaluateTripCompleteness(bundle);
+  const checklistEval = evaluateTripChecklists(bundle);
 
   const handleJumpMissing = (target: JumpTarget) => {
     setTab(target.mainTab);
     if (target.preTripSub) setPreTripSub(target.preTripSub);
     if (target.scheduleSub) setScheduleInitialSub(target.scheduleSub);
     if (target.reportSub) setReportSub(target.reportSub);
+    if (target.expenseSub) setExpenseSub(target.expenseSub);
   };
 
   useEffect(() => {
@@ -270,9 +276,14 @@ export const TripDetailView: React.FC<Props> = ({
           )}
         </div>
 
-        {/* 요청하신 6개 핵심 탭 바 */}
+        {/* 핵심 탭 바 (출장 전·후 체크리스트 최우선 배치) */}
         <div className="flex flex-wrap gap-1.5 pt-2.5 border-t border-slate-100">
           {[
+            {
+              id: 'checklist',
+              label: `체크리스트 (전 ${checklistEval.pre.completedCount}/${checklistEval.pre.totalCount} · 후 ${checklistEval.post.completedCount}/${checklistEval.post.totalCount})`,
+              icon: ClipboardCheck,
+            },
             { id: 'application', label: '출장신청서', icon: FileText },
             { id: 'flights', label: `항공권 (${bundle.flights.length})`, icon: Plane },
             { id: 'hotels', label: `호텔예약확약서 (${(bundle.hotels || []).length})`, icon: Building2 },
@@ -286,12 +297,17 @@ export const TripDetailView: React.FC<Props> = ({
                 key={t.id}
                 onClick={() => {
                   setPreTripSub(undefined);
+                  setExpenseSub(undefined);
                   setTab(t.id as MainTabId);
                 }}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition ${
                   tab === t.id
-                    ? 'bg-blue-700 text-white shadow-xs'
-                    : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200'
+                    ? t.id === 'checklist'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'bg-blue-700 text-white shadow-xs'
+                    : t.id === 'checklist'
+                      ? 'bg-emerald-50 text-emerald-900 hover:bg-emerald-100 border border-emerald-200'
+                      : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -301,6 +317,15 @@ export const TripDetailView: React.FC<Props> = ({
           })}
         </div>
       </div>
+
+      {/* 0. 출장 전·후 자동 연동 체크리스트 */}
+      {tab === 'checklist' && (
+        <TripChecklistTab
+          bundle={bundle}
+          onChangeBundle={onChangeBundle}
+          onJump={handleJumpMissing}
+        />
+      )}
 
       {/* 1. 출장신청서 (신청서 + 출장자/인원 + 출장 기본정보 수정) */}
       {tab === 'application' && (
@@ -385,7 +410,7 @@ export const TripDetailView: React.FC<Props> = ({
               }`}
             >
               <Receipt className="w-3.5 h-3.5" />
-              경비 정산·제수당·영수증 출력 ({bundle.expenses.length})
+              경비 정산·제수당·ERP·영수증 ({bundle.expenses.length})
             </button>
           </div>
 
@@ -402,6 +427,7 @@ export const TripDetailView: React.FC<Props> = ({
             <ExpensesAndAllowanceTab
               bundle={bundle}
               policies={policies}
+              forcedSub={expenseSub}
               onChangeBundle={onChangeBundle}
               onPreviewFile={onPreviewFile}
             />

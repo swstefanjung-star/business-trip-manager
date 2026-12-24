@@ -46,9 +46,12 @@ import { compressImageFile } from '../../utils/imageCompress';
 import { getSavedMileageRateKrw } from '../settings/PoliciesAndDirectoryView';
 import { ErpSettlementForm } from './ErpSettlementForm';
 
+export type ExpenseSubTab = 'all' | 'corp' | 'personal' | 'allowances' | 'consolidated' | 'erp' | 'print';
+
 interface Props {
   bundle: TripBundle;
   policies: AllowancePolicy[];
+  forcedSub?: ExpenseSubTab;
   onChangeBundle: (next: TripBundle) => Promise<void>;
   onPreviewFile: (fileId: string) => void;
 }
@@ -62,10 +65,15 @@ const SETTLEMENT_STATUS_LABELS: Record<SettlementStatus, string> = {
 export const ExpensesAndAllowanceTab: React.FC<Props> = ({
   bundle,
   policies,
+  forcedSub,
   onChangeBundle,
   onPreviewFile,
 }) => {
-  const [sub, setSub] = useState<'all' | 'corp' | 'personal' | 'allowances' | 'consolidated' | 'erp' | 'print'>('all');
+  const [sub, setSub] = useState<ExpenseSubTab>(forcedSub || 'all');
+
+  useEffect(() => {
+    if (forcedSub) setSub(forcedSub);
+  }, [forcedSub]);
   const [memberFilter, setMemberFilter] = useState<string>('all');
   const [printMode, setPrintMode] = useState<'corp' | 'personal' | 'all'>('personal');
   const [gridCols, setGridCols] = useState<2 | 4>(4);

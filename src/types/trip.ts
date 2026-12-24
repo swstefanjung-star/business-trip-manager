@@ -128,6 +128,24 @@ export interface ErpSettlementMeta {
   expenseGroupOverrides?: Record<string, ErpExpenseGroup>; // expense.id -> ERP 출장비구분
 }
 
+export type TripChecklistPhase = 'pre' | 'post';
+
+export interface CustomChecklistItem {
+  id: string;
+  phase: TripChecklistPhase;
+  label: string;
+  note?: string;
+  checked: boolean;
+  checkedAt?: string;
+}
+
+export interface TripChecklistMeta {
+  /** 자동/기본 항목의 수동 상태 오버라이드 (auto가 아직 미완성일 때 'done' 수동체크, 또는 'skipped' 해당없음) */
+  overrides?: Record<string, 'done' | 'skipped'>;
+  /** 사용자가 직접 추가한 출장 전/후 체크리스트 항목 */
+  customItems?: CustomChecklistItem[];
+}
+
 export interface TripSettlementMeta {
   payoutMode?: 'individual' | 'consolidated'; // 개별 지급 vs 대표자 일괄 정산·수령 후 배분
   representativeMemberId?: string; // 일괄 수령 대표자 ID
@@ -138,6 +156,7 @@ export interface TripSettlementMeta {
   distributions?: Record<string, MemberDistributionStatus>; // 출장자별 배분 완료 체크
   returnExchangeRateDate?: string; // 복귀일 환율 기준일 (AD-023)
   erp?: ErpSettlementMeta; // 회사 ERP(출장경비정산서_hiair) 연동 데이터
+  checklist?: TripChecklistMeta; // 출장 전·후 체크리스트 상태
 }
 
 export interface MemberDirectoryEntry {

@@ -20,6 +20,7 @@ import {
   TripStatus,
 } from '../../types/trip';
 import { calcTripDaysNights, formatBytes, formatKrw, getDDayLabel } from '../../utils/format';
+import { evaluateTripChecklists } from '../../utils/tripChecklist';
 
 interface Props {
   bundles: TripBundle[];
@@ -225,7 +226,7 @@ export const TripDashboard: React.FC<Props> = ({
       {filtered.length === 0 ? (
         <div className="bg-white rounded-xl border border-dashed border-slate-300 p-12 text-center">
           <p className="text-slate-600 font-medium">해당 조건의 출장이 없습니다.</p>
-          <p className="text-xs text-slate-400 mt-1">우측 상단 [새 출장 등록] 또는 [샘플 출장 추가]로 시작해 보세요.</p>
+          <p className="text-xs text-slate-400 mt-1">우측 상단 [새 출장 등록]으로 출장을 등록해 보세요.</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -238,8 +239,7 @@ export const TripDashboard: React.FC<Props> = ({
               .filter((e) => e.settlementType !== 'corporate_card')
               .reduce((s, e) => s + e.amountKrw, 0);
             const allowanceSum = b.allowances.reduce((s, a) => s + a.totalKrw, 0);
-            const checkedNotes = b.entryNotes.filter((n) => n.checked).length;
-            const checkRate = b.entryNotes.length > 0 ? Math.round((checkedNotes / b.entryNotes.length) * 100) : 0;
+            const chk = evaluateTripChecklists(b);
             const leader = b.members.find((m) => m.role === 'leader') || b.members[0];
 
             return (
@@ -303,8 +303,10 @@ export const TripDashboard: React.FC<Props> = ({
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span>사전 준비 체크 {checkRate}% · 회의록 {b.meetingMinutes.length}건</span>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>
+                        출장 전 {chk.pre.completedCount}/{chk.pre.totalCount} · 후 {chk.post.completedCount}/{chk.post.totalCount}
+                      </span>
                     </div>
                   </div>
                 </div>
