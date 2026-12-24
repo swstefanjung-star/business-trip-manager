@@ -87,15 +87,38 @@ export async function setMeta<T>(key: string, value: T): Promise<void> {
   await txPromise(STORES.META, 'readwrite', (s) => s.put({ key, value }));
 }
 
+function getLocalTodayYmd(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export async function listTripBundles(): Promise<TripBundle[]> {
   const items = await txPromise<TripBundle[]>(STORES.TRIPS, 'readonly', (s) => s.getAll());
+  const today = getLocalTodayYmd();
+  const rankBucket = (b: TripBundle): number => {
+    if (b.trip.status === 'archived') return 2;
+    const endOrStart = b.trip.endDate || b.trip.startDate || '';
+    return endOrStart >= today ? 0 : 1; // 0: 진행중/다가오는 출장, 1: 지난 출장(정산 등), 2: 이관 완료
+  };
   return items
     .map((b) => ({
       ...b,
       hotels: b.hotels || [],
       relatedDocs: b.relatedDocs || [],
     }))
-    .sort((a, b) => (b.trip.startDate || '').localeCompare(a.trip.startDate || ''));
+    .sort((a, b) => {
+      const ba = rankBucket(a);
+      const bb = rankBucket(b);
+      if (ba !== bb) return ba - bb;
+      // 진행중/다가오는 출장은 출발일이 가장 임박한 순(오름차순), 지난 출장은 최근 다녀온 순(내림차순)
+      if (ba === 0) {
+        return (a.trip.startDate || '9999-99-99').localeCompare(b.trip.startDate || '9999-99-99');
+      }
+      return (b.trip.startDate || '').localeCompare(a.trip.startDate || '');
+    });
 }
 
 export async function getTripBundle(tripId: string): Promise<TripBundle | undefined> {
