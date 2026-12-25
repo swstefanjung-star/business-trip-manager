@@ -238,15 +238,20 @@ Deno.serve(async (req: Request) => {
       const nowIso = new Date().toISOString();
       const todayYmd = nowIso.slice(0, 10);
 
-      const systemInstruction = `당신은 Google 실시간 검색을 활용해 항공편 실시간 운항·연착·게이트·터미널 정보를 조회하는 항공 운항 도우미입니다.
+      const systemInstruction = `당신은 Google 실시간 검색을 활용해 항공편 실시간 운항·연착·게이트 변경·터미널·기종·좌석배열 정보를 조회하는 항공 운항 도우미입니다.
 현재 UTC 시각은 ${nowIso} (오늘 날짜: ${todayYmd}) 입니다.
 반드시 순수 JSON 객체만 출력하세요 (마크다운 코드블록 없이 JSON만 출력).
 조회 규칙:
-1. 각 항공편의 출발일(departureTime 앞 10자리)이 오늘 기준 ±2일 이내이면, Google 검색으로 해당 날짜+편명(예: "KE2071 flight status")의 실시간 운항 상태(정시/지연 시간/예상 출발·도착 시각/출발·도착 터미널/탑승 게이트/수하물 수취대)를 정확히 확인하세요.
-2. 출발일이 미래(오늘보다 3일 이상 뒤)여서 당일 실시간 배정이 아직 없는 경우:
+1. 각 항공편의 출발일(departureTime 앞 10자리)이 오늘 기준 ±2일 이내이면, Google 검색으로 해당 날짜+편명(예: "KE2071 flight status")의 실시간 운항 상태(정시/지연 시간/예상 출발·도착 시각/출발·도착 터미널/출발·도착 탑승 게이트/게이트 변경 여부/수하물 수취대/투입 기종)를 정확히 확인하세요.
+2. 기존에 알려진 탑승구(currentGate)가 있는 상태에서 실제 배정 탑승구가 달라졌거나 공항/항공사에서 게이트 변경을 공지했다면:
+   - gateChanged: true
+   - previousDepartureGate: 기존 탑승구
+   - departureGate: 변경된 새 탑승구
+   - summary 맨 앞에 "[게이트 변경: 기존 → 신규]" 를 명시하세요.
+3. 출발일이 미래(오늘보다 3일 이상 뒤)여서 당일 실시간 게이트 배정이 아직 없는 경우:
    - status는 "scheduled" 로 설정하세요.
-   - Google 검색으로 해당 편명의 공식 출도착 터미널(예: 인천 T2, 푸동 T1, 오슬로 등), 최근 운항 정시율/지연 경향을 확인해 departureTerminal, arrivalTerminal 및 summary에 유용하게 안내하세요 (예: "출발 예정 · 인천 T2 → 상하이 푸동 T1 운항 노선 (최근 운항 정상)").
-3. status 값은 반드시 다음 중 하나만 사용:
+   - Google 검색으로 해당 편명의 공식 출도착 터미널, 투입 예정 기종(aircraftType, 예: "Boeing 737-800", "Airbus A321neo", "Boeing 787-9"), 이코노미 좌석 배열(seatLayout, 예: "3-3", "3-3-3", "2-4-2", "3-4-3", "2-2") 및 최근 운항 정시율을 확인해 안내하세요.
+4. status 값은 반드시 다음 중 하나만 사용:
    - "scheduled": 출발 전 운항 예정 (미래 날짜)
    - "on_time": 당일/임박 정상(정시) 운항 예정
    - "boarding": 탑승 중
@@ -254,13 +259,15 @@ Deno.serve(async (req: Request) => {
    - "delayed": 출발 또는 도착 지연(연착)
    - "landed": 착륙/도착 완료
    - "cancelled": 결항
-4. delayMinutes: 지연 분(정수, 정시면 0).
-5. estimatedDeparture, estimatedArrival: 변경/예상 시각이 확인되면 "YYYY-MM-DDTHH:MM" 또는 "HH:MM", 기존과 같거나 미정이면 빈 문자열 "".`;
+5. delayMinutes: 지연 분(정수, 정시면 0).
+6. estimatedDeparture, estimatedArrival: 변경/예상 시각이 확인되면 "YYYY-MM-DDTHH:MM" 또는 "HH:MM", 기존과 같거나 미정이면 빈 문자열 "".
+7. aircraftType: 예) "Boeing 737-800", "Boeing 787-9", "Airbus A321neo", "Airbus A330-300", "Airbus A350-900".
+8. seatLayout: 예) "3-3", "3-3-3", "2-4-2", "3-4-3", "2-3-2", "2-2".`;
 
       const flightListText = flights
         .map((f, idx) => {
           const rec = f as Record<string, string>;
-          return `${idx + 1}. id="${rec.id || ""}" | 편명=${rec.flightNo || ""} (${rec.airline || ""}) | 구간=${rec.departureAirport || ""} -> ${rec.arrivalAirport || ""} | 예정출발=${rec.departureTime || ""} | 예정도착=${rec.arrivalTime || ""}`;
+          return `${idx + 1}. id="${rec.id || ""}" | 편명=${rec.flightNo || ""} (${rec.airline || ""}) | 구간=${rec.departureAirport || ""} -> ${rec.arrivalAirport || ""} | 예정출발=${rec.departureTime || ""} | 예정도착=${rec.arrivalTime || ""} | currentTerminal=${rec.departureTerminal || "미정"} | currentGate=${rec.departureGate || "미정"}`;
         })
         .join("\n");
 
@@ -284,8 +291,13 @@ Deno.serve(async (req: Request) => {
                 estimatedArrival: { type: "string" },
                 departureTerminal: { type: "string" },
                 departureGate: { type: "string" },
+                previousDepartureGate: { type: "string" },
+                gateChanged: { type: "boolean" },
                 arrivalTerminal: { type: "string" },
+                arrivalGate: { type: "string" },
                 baggageClaim: { type: "string" },
+                aircraftType: { type: "string" },
+                seatLayout: { type: "string" },
                 summary: { type: "string" },
               },
               required: ["flightId", "flightNo", "status", "statusLabel", "delayMinutes", "summary"],
@@ -301,7 +313,7 @@ Deno.serve(async (req: Request) => {
         [
           {
             type: "text",
-            text: `아래 항공편들의 실시간 운항·연착·터미널·게이트 상태를 Google 검색으로 확인하여 JSON 형식({ "statuses": [...] })으로 반환해 주세요:\n${flightListText}`,
+            text: `아래 항공편들의 실시간 운항·연착·터미널·탑승구(게이트 변경 여부 포함)·투입 기종·좌석 배열을 Google 검색으로 확인하여 JSON 형식({ "statuses": [...] })으로 반환해 주세요:\n${flightListText}`,
           },
         ],
         flightStatusSchema,

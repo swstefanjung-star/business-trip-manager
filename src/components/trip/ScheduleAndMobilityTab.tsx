@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -131,7 +131,6 @@ export const ScheduleAndMobilityTab: React.FC<Props> = ({
   const [mealRecLoading, setMealRecLoading] = useState(false);
   const [mealRecErr, setMealRecErr] = useState('');
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const autoRecommendedTripRef = useRef<string>('');
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -337,15 +336,7 @@ export const ScheduleAndMobilityTab: React.FC<Props> = ({
     );
   };
 
-  // [방문지 추천 식당] 탭에 처음 들어갔을 때, 일정표에 빈 식사 시간대가 있고 추천 캐시가 없으면 자동 추천 실행
-  useEffect(() => {
-    if (sub !== 'restaurants') return;
-    if (autoRecommendedTripRef.current === bundle.trip.id) return;
-    autoRecommendedTripRef.current = bundle.trip.id;
-    if (emptyMealSlots.length > 0 && cachedRecommendations.length === 0) {
-      void handleFetchMealRecommendations();
-    }
-  }, [sub, bundle.trip.id, emptyMealSlots.length, cachedRecommendations.length]);
+  // 불필요한 AI 토큰 소모 방지를 위해 자동 실행하지 않고 버튼 클릭 시에만 추천을 조회합니다.
 
   const handleAddRecommendationToSchedule = async (rec: MealSlotRecommendation) => {
     const shortMeal = rec.mealLabel.includes('중식')
@@ -1450,7 +1441,7 @@ export const ScheduleAndMobilityTab: React.FC<Props> = ({
               <div className="font-bold text-slate-700 text-sm">
                 상단 [일정 위치 기반 추천받기] 또는 [내 현재 위치(GPS) 기준] 버튼을 눌러 주변 식당을 확인하세요
               </div>
-              <p>일정표에 비어 있는 중식·석식 시간대의 미팅 장소·호텔 위치 기준으로 바로 갈 수 있는 식당을 추천해 드립니다.</p>
+              <p>토큰 절약을 위해 자동 실행하지 않습니다. 위 버튼을 누를 때만 일정표의 빈 식사 시간대 위치 기준으로 실제 식당을 조회합니다.</p>
             </div>
           )}
 

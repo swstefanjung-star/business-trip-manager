@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
+  Armchair,
   BookUser,
   CalendarPlus,
   CheckCircle2,
@@ -55,6 +56,7 @@ import {
 } from '../../utils/format';
 import { compressImageFile } from '../../utils/imageCompress';
 import { HiAirApplicationForm } from './HiAirApplicationForm';
+import { FlightSeatMap } from './FlightSeatMap';
 
 interface Props {
   bundle: TripBundle;
@@ -170,7 +172,7 @@ export const PreTripTab: React.FC<Props> = ({
     notes: '',
   });
 
-  // 항공권 실시간 운항·연착 조회 상태 & 기존 항공권 부가정보(좌석·수하물) 편집
+  // 항공권 실시간 운항·연착·게이트 조회 상태 & 기존 항공권 부가정보(좌석·게이트·수하물) 편집
   const [editingFlightId, setEditingFlightId] = useState<string | null>(null);
   const [fForm, setFForm] = useState({
     tripMemberId: bundle.members[0]?.id || '',
@@ -180,17 +182,21 @@ export const PreTripTab: React.FC<Props> = ({
     pnr: '',
     departureAirport: '',
     departureTerminal: '',
+    departureGate: '',
     departureTime: `${bundle.trip.startDate}T09:00`,
     arrivalAirport: '',
     arrivalTerminal: '',
+    arrivalGate: '',
     arrivalTime: `${bundle.trip.startDate}T12:00`,
     seatNo: '',
+    aircraftType: '',
+    seatLayout: '',
     baggageInfo: '위탁 23kg / 기내 10kg',
   });
   const [flightStatusLoading, setFlightStatusLoading] = useState(false);
   const [flightStatusMsg, setFlightStatusMsg] = useState('');
   const [flightStatusErr, setFlightStatusErr] = useState('');
-  const autoCheckedFlightTripRef = useRef<string>('');
+  const [openSeatMapIds, setOpenSeatMapIds] = useState<Record<string, boolean>>({});
 
   // 입출국 유의사항 폼 (추가/수정 겸용)
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
@@ -423,11 +429,15 @@ export const PreTripTab: React.FC<Props> = ({
       pnr: f.pnr,
       departureAirport: f.departureAirport,
       departureTerminal: f.departureTerminal,
+      departureGate: f.departureGate || '',
       departureTime: f.departureTime,
       arrivalAirport: f.arrivalAirport,
       arrivalTerminal: f.arrivalTerminal,
+      arrivalGate: f.arrivalGate || '',
       arrivalTime: f.arrivalTime,
       seatNo: f.seatNo,
+      aircraftType: f.aircraftType || '',
+      seatLayout: f.seatLayout || '',
       baggageInfo: f.baggageInfo,
     });
   };
@@ -439,14 +449,27 @@ export const PreTripTab: React.FC<Props> = ({
     if (list.length === 0 || flightStatusLoading) return;
     setFlightStatusLoading(true);
     setFlightStatusErr('');
-    setFlightStatusMsg('실시간 항공 운항·연착·터미널·게이트 정보를 조회하는 중...');
+    setFlightStatusMsg('실시간 항공 운항·연착·게이트·기종 정보를 조회하는 중...');
     try {
       const updates = await checkFlightsLiveStatusWithAi(list);
-      const merged: Record<string, FlightLiveStatus> = {
-        ...liveStatusesMap,
-        ...updates,
-      };
-      // 터미널 정보가 비어있던 항공권은 조회된 터미널 정보를 자동 보강
+      const merged: Record<string, FlightLiveStatus> = { ...liveStatusesMap };
+
+      for (const [flightId, st] of Object.entries(updates)) {
+        const prevFlight = bundle.flights.find((x) => x.id === flightId);
+        const prevLive = liveStatusesMap[flightId];
+        const prevGate = (prevFlight?.departureGate || prevLive?.departureGate || '').trim();
+        const newGate = (st.departureGate || '').trim();
+        const gateChanged = Boolean(
+          st.gateChanged || (prevGate && newGate && prevGate.toUpperCase() !== newGate.toUpperCase())
+        );
+        merged[flightId] = {
+          ...st,
+          previousDepartureGate: gateChanged ? prevGate || st.previousDepartureGate : st.previousDepartureGate,
+          gateChanged,
+        };
+      }
+
+      // 터미널·기종·좌석배열·최초 배정 게이트(기존 게이트가 비어있던 경우) 자동 보강
       const nextFlights = bundle.flights.map((f) => {
         const st = merged[f.id];
         if (!st) return f;
@@ -454,8 +477,13 @@ export const PreTripTab: React.FC<Props> = ({
           ...f,
           departureTerminal: f.departureTerminal || st.departureTerminal || '',
           arrivalTerminal: f.arrivalTerminal || st.arrivalTerminal || '',
+          departureGate: f.departureGate || st.departureGate || '',
+          arrivalGate: f.arrivalGate || st.arrivalGate || '',
+          aircraftType: f.aircraftType || st.aircraftType || '',
+          seatLayout: f.seatLayout || st.seatLayout || '',
         };
       });
+
       await onChangeBundle({
         ...bundle,
         trip: {
@@ -467,13 +495,22 @@ export const PreTripTab: React.FC<Props> = ({
         },
         flights: nextFlights,
       });
-      const delayedCnt = Object.values(updates).filter((u) => u.status === 'delayed' || u.delayMinutes > 0).length;
-      setFlightStatusMsg(
-        delayedCnt > 0
-          ? `⚠️ 지연(연착) 항공편 ${delayedCnt}건이 감지되었습니다! 변경 시각을 확인하세요.`
-          : `✅ 항공편 ${Object.keys(updates).length}건 실시간 운항·터미널 정보 업데이트 완료`
-      );
-      setTimeout(() => setFlightStatusMsg(''), 6000);
+
+      const delayedCnt = Object.keys(updates).filter((id) => {
+        const u = merged[id];
+        return u && (u.status === 'delayed' || u.delayMinutes > 0);
+      }).length;
+      const gateChangedCnt = Object.keys(updates).filter((id) => merged[id]?.gateChanged).length;
+
+      if (delayedCnt > 0 || gateChangedCnt > 0) {
+        const parts = [];
+        if (delayedCnt > 0) parts.push(`연착 ${delayedCnt}건`);
+        if (gateChangedCnt > 0) parts.push(`탑승구(Gate) 변경 ${gateChangedCnt}건`);
+        setFlightStatusMsg(`⚠️ ${parts.join(' · ')} 감지! 아래에서 변경 내용을 확인하고 일정에 반영하세요.`);
+      } else {
+        setFlightStatusMsg(`✅ 항공편 ${Object.keys(updates).length}건 실시간 운항·게이트·기종 정보 업데이트 완료`);
+      }
+      setTimeout(() => setFlightStatusMsg(''), 7000);
     } catch (err) {
       setFlightStatusMsg('');
       setFlightStatusErr(err instanceof Error ? err.message : String(err));
@@ -482,25 +519,7 @@ export const PreTripTab: React.FC<Props> = ({
     }
   };
 
-  // 출발일이 임박(전후 3일 이내)한 항공편이 있고 최근 15분 내 조회 이력이 없으면 탭 진입 시 자동 업데이트
-  useEffect(() => {
-    if (sub !== 'flights' || bundle.flights.length === 0) return;
-    if (autoCheckedFlightTripRef.current === bundle.trip.id) return;
-    const nowMs = Date.now();
-    const hasImminentFlight = bundle.flights.some((f) => {
-      const depMs = new Date(`${f.departureTime.slice(0, 10)}T00:00:00`).getTime();
-      if (Number.isNaN(depMs)) return false;
-      const diffDays = (depMs - nowMs) / (1000 * 60 * 60 * 24);
-      if (diffDays < -1.5 || diffDays > 3) return false;
-      const prev = liveStatusesMap[f.id];
-      if (!prev?.checkedAt) return true;
-      return nowMs - new Date(prev.checkedAt).getTime() > 15 * 60 * 1000;
-    });
-    autoCheckedFlightTripRef.current = bundle.trip.id;
-    if (hasImminentFlight) {
-      void handleRefreshFlightLiveStatus();
-    }
-  }, [sub, bundle.trip.id, bundle.flights.length]);
+  // 불필요한 AI 토큰 소모 방지를 위해 탭 진입 시 자동 조회하지 않고 버튼 클릭 시에만 실행합니다.
 
   const normalizeEstimatedDateTime = (baseDateTime: string, estimated?: string): string => {
     if (!estimated || !estimated.trim()) return baseDateTime;
@@ -516,6 +535,10 @@ export const PreTripTab: React.FC<Props> = ({
     const nextArr = normalizeEstimatedDateTime(flt.arrivalTime, live.estimatedArrival);
     const nextDepTerm = live.departureTerminal || flt.departureTerminal;
     const nextArrTerm = live.arrivalTerminal || flt.arrivalTerminal;
+    const nextDepGate = live.departureGate || flt.departureGate || '';
+    const nextArrGate = live.arrivalGate || flt.arrivalGate || '';
+    const nextAircraft = live.aircraftType || flt.aircraftType || '';
+    const nextLayout = live.seatLayout || flt.seatLayout || '';
 
     const updatedFlight: FlightRecord = {
       ...flt,
@@ -523,6 +546,10 @@ export const PreTripTab: React.FC<Props> = ({
       arrivalTime: nextArr,
       departureTerminal: nextDepTerm,
       arrivalTerminal: nextArrTerm,
+      departureGate: nextDepGate,
+      arrivalGate: nextArrGate,
+      aircraftType: nextAircraft,
+      seatLayout: nextLayout,
     };
 
     const nextSchedules = flt.syncedScheduleId
@@ -533,19 +560,34 @@ export const PreTripTab: React.FC<Props> = ({
                 date: nextDep.slice(0, 10) || s.date,
                 startTime: nextDep.slice(11, 16) || s.startTime,
                 endTime: nextArr.slice(11, 16) || s.endTime,
-                location: `${updatedFlight.departureAirport} ${nextDepTerm} → ${updatedFlight.arrivalAirport} ${nextArrTerm}`.trim(),
-                notes: `${s.notes ? `${s.notes} · ` : ''}[실시간반영] ${live.statusLabel}${live.departureGate ? ` / Gate ${live.departureGate}` : ''}`,
+                location: `${updatedFlight.departureAirport} ${nextDepTerm}${nextDepGate ? ` G${nextDepGate}` : ''} → ${updatedFlight.arrivalAirport} ${nextArrTerm}`.trim(),
+                notes: `${s.notes ? `${s.notes} · ` : ''}[실시간반영] ${live.statusLabel}${nextDepGate ? ` / Gate ${nextDepGate}` : ''}`,
               }
             : s
         )
       : bundle.schedules;
 
+    const nextLiveStatuses: Record<string, FlightLiveStatus> = {
+      ...liveStatusesMap,
+      [flt.id]: {
+        ...live,
+        gateChanged: false,
+      },
+    };
+
     await onChangeBundle({
       ...bundle,
+      trip: {
+        ...bundle.trip,
+        settlementMeta: {
+          ...(bundle.trip.settlementMeta || {}),
+          flightLiveStatuses: nextLiveStatuses,
+        },
+      },
       flights: bundle.flights.map((f) => (f.id === flt.id ? updatedFlight : f)),
       schedules: nextSchedules,
     });
-    setFlightStatusMsg(`${flt.flightNo} 변경 시각·터미널이 항공권과 일정표에 반영되었습니다.`);
+    setFlightStatusMsg(`${flt.flightNo} 변경 시각·터미널·탑승구 정보가 항공권과 일정표에 반영되었습니다.`);
     setTimeout(() => setFlightStatusMsg(''), 4000);
   };
 
@@ -1173,7 +1215,7 @@ export const PreTripTab: React.FC<Props> = ({
       {/* 4. 항공권 관리 (수동 등록칸 제거 · Gmail 자동 수집 + 실시간 운항/연착 조회) */}
       {sub === 'flights' && (
         <div className="space-y-4">
-          {/* 상단 실시간 운항·연착 업데이트 헤더 */}
+          {/* 상단 실시간 운항·연착·게이트 업데이트 헤더 */}
           <div className="bg-white rounded-xl border border-indigo-200 p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex items-start gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
@@ -1181,10 +1223,10 @@ export const PreTripTab: React.FC<Props> = ({
               </div>
               <div>
                 <div className="font-bold text-slate-900 text-sm">
-                  항공기 실시간 운항 · 연착 · 게이트 현황
+                  항공기 실시간 운항 · 연착 · 게이트 변경 · 기내 좌석
                 </div>
                 <p className="text-slate-500 mt-0.5">
-                  항공권은 Gmail e-티켓에서 자동 등록되며, 출발 임박·당일 연착 여부와 터미널·탑승구를 실시간 조회합니다.
+                  토큰 절약을 위해 버튼을 누를 때만 연착·탑승구(Gate) 변경·터미널·기종을 조회합니다.
                 </p>
               </div>
             </div>
@@ -1196,7 +1238,7 @@ export const PreTripTab: React.FC<Props> = ({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-700 text-white font-bold hover:bg-indigo-800 disabled:opacity-50 shadow-xs whitespace-nowrap"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${flightStatusLoading ? 'animate-spin' : ''}`} />
-                {flightStatusLoading ? '실시간 운항 조회 중...' : '실시간 운항·연착 업데이트'}
+                {flightStatusLoading ? '실시간 운항 조회 중...' : '실시간 운항·게이트 업데이트'}
               </button>
             )}
           </div>
@@ -1235,6 +1277,12 @@ export const PreTripTab: React.FC<Props> = ({
                   className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
                 />
                 <input
+                  placeholder="출발 탑승구(Gate, 예: 248)"
+                  value={fForm.departureGate}
+                  onChange={(e) => setFForm({ ...fForm, departureGate: e.target.value })}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+                <input
                   type="datetime-local"
                   value={fForm.departureTime}
                   onChange={(e) => setFForm({ ...fForm, departureTime: e.target.value })}
@@ -1259,10 +1307,30 @@ export const PreTripTab: React.FC<Props> = ({
                   className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
                 />
                 <input
+                  placeholder="기종 (예: B787-9, A321)"
+                  value={fForm.aircraftType}
+                  onChange={(e) => setFForm({ ...fForm, aircraftType: e.target.value })}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+                <select
+                  value={fForm.seatLayout}
+                  onChange={(e) => setFForm({ ...fForm, seatLayout: e.target.value })}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="">좌석 배열 (자동 추정)</option>
+                  <option value="2-2">2-2 (소형기)</option>
+                  <option value="2-3">2-3 (A220 등)</option>
+                  <option value="3-3">3-3 (B737 / A321)</option>
+                  <option value="2-3-2">2-3-2 (B767)</option>
+                  <option value="2-4-2">2-4-2 (A330)</option>
+                  <option value="3-3-3">3-3-3 (B787 / A350)</option>
+                  <option value="3-4-3">3-4-3 (B777 / A380)</option>
+                </select>
+                <input
                   placeholder="수하물 규정"
                   value={fForm.baggageInfo}
                   onChange={(e) => setFForm({ ...fForm, baggageInfo: e.target.value })}
-                  className="col-span-2 px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  className="col-span-2 md:col-span-3 px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
                 />
                 <button
                   type="submit"
@@ -1301,23 +1369,50 @@ export const PreTripTab: React.FC<Props> = ({
                           ? 'bg-sky-100 text-sky-900 border border-sky-200'
                           : 'bg-indigo-50 text-indigo-800 border border-indigo-200';
 
-                const hasActionableTimeChange = Boolean(
+                const hasActionableChange = Boolean(
                   live &&
                     ((live.estimatedDeparture &&
                       normalizeEstimatedDateTime(f.departureTime, live.estimatedDeparture) !== f.departureTime) ||
                       (live.estimatedArrival &&
-                        normalizeEstimatedDateTime(f.arrivalTime, live.estimatedArrival) !== f.arrivalTime))
+                        normalizeEstimatedDateTime(f.arrivalTime, live.estimatedArrival) !== f.arrivalTime) ||
+                      Boolean(live.gateChanged) ||
+                      (live.departureTerminal && live.departureTerminal !== f.departureTerminal) ||
+                      (live.arrivalTerminal && live.arrivalTerminal !== f.arrivalTerminal))
                 );
+
+                const effectiveDepGate = live?.departureGate || f.departureGate || '';
+                const effectiveArrGate = live?.arrivalGate || f.arrivalGate || '';
+                const effectiveAircraft = f.aircraftType || live?.aircraftType || '';
+                const effectiveLayout = f.seatLayout || live?.seatLayout || '';
+                const isSeatMapOpen = openSeatMapIds[f.id] ?? Boolean(f.seatNo?.trim());
+
+                const companionSeats = bundle.flights
+                  .filter(
+                    (other) =>
+                      other.id !== f.id &&
+                      other.seatNo?.trim() &&
+                      other.flightNo.replace(/\s+/g, '').toUpperCase() === cleanFlightCode &&
+                      other.departureTime.slice(0, 10) === f.departureTime.slice(0, 10)
+                  )
+                  .map((other) => {
+                    const m = bundle.members.find((x) => x.id === other.tripMemberId);
+                    return {
+                      seatNo: other.seatNo,
+                      label: m ? `${m.nameKr} ${m.rank}` : '동행자',
+                    };
+                  });
 
                 return (
                   <div
                     key={f.id}
                     className={`bg-white rounded-xl border p-4 space-y-2.5 text-xs ${
-                      live && (live.status === 'delayed' || live.delayMinutes > 0)
-                        ? 'border-amber-300 ring-1 ring-amber-100'
-                        : live?.status === 'cancelled'
-                          ? 'border-rose-300 ring-1 ring-rose-100'
-                          : 'border-slate-200'
+                      live?.gateChanged
+                        ? 'border-rose-400 ring-1 ring-rose-200'
+                        : live && (live.status === 'delayed' || live.delayMinutes > 0)
+                          ? 'border-amber-300 ring-1 ring-amber-100'
+                          : live?.status === 'cancelled'
+                            ? 'border-rose-300 ring-1 ring-rose-100'
+                            : 'border-slate-200'
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1333,6 +1428,11 @@ export const PreTripTab: React.FC<Props> = ({
                             {live.status === 'delayed' || live.delayMinutes > 0
                               ? `⚠️ ${live.statusLabel || '지연'}${live.delayMinutes > 0 ? ` (+${live.delayMinutes}분)` : ''}`
                               : live.statusLabel}
+                          </span>
+                        )}
+                        {live?.gateChanged && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-rose-600 text-white font-extrabold animate-pulse">
+                            🚨 탑승구 변경: {live.previousDepartureGate || f.departureGate || '미정'} → {live.departureGate || '확인필요'}
                           </span>
                         )}
                         {f.pnr && (
@@ -1358,7 +1458,7 @@ export const PreTripTab: React.FC<Props> = ({
                           disabled={flightStatusLoading}
                           onClick={() => void handleRefreshFlightLiveStatus([f])}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-800 font-semibold hover:bg-indigo-100 disabled:opacity-50"
-                          title="이 항공편 실시간 운항·연착 확인"
+                          title="이 항공편 실시간 운항·연착·게이트 확인"
                         >
                           <RefreshCw className={`w-3 h-3 ${flightStatusLoading ? 'animate-spin' : ''}`} />
                           운항조회
@@ -1397,7 +1497,7 @@ export const PreTripTab: React.FC<Props> = ({
                         <button
                           onClick={() => startEditFlight(f)}
                           className="p-1 text-slate-400 hover:text-blue-700"
-                          title="좌석·터미널 수정"
+                          title="좌석·게이트·기종 수정"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -1428,9 +1528,21 @@ export const PreTripTab: React.FC<Props> = ({
                             예상/변경 출발: {live.estimatedDeparture.replace('T', ' ')}
                           </div>
                         )}
-                        {live?.departureGate && (
-                          <div className="text-[11px] font-semibold text-indigo-800 mt-0.5">
-                            탑승구(Gate): {live.departureGate}
+                        {effectiveDepGate && (
+                          <div
+                            className={`text-[11px] font-bold mt-0.5 ${
+                              live?.gateChanged ? 'text-rose-700' : 'text-indigo-800'
+                            }`}
+                          >
+                            탑승구(Gate):{' '}
+                            {live?.gateChanged && live.previousDepartureGate ? (
+                              <span>
+                                <span className="line-through text-slate-400 mr-1">{live.previousDepartureGate}</span>→{' '}
+                                {effectiveDepGate}
+                              </span>
+                            ) : (
+                              effectiveDepGate
+                            )}
                           </div>
                         )}
                       </div>
@@ -1445,11 +1557,18 @@ export const PreTripTab: React.FC<Props> = ({
                             예상/변경 도착: {live.estimatedArrival.replace('T', ' ')}
                           </div>
                         )}
-                        {live?.baggageClaim && (
-                          <div className="text-[11px] font-semibold text-emerald-800 mt-0.5">
-                            수하물 벨트: {live.baggageClaim}
-                          </div>
-                        )}
+                        <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
+                          {effectiveArrGate && (
+                            <span className="text-[11px] font-semibold text-indigo-800">
+                              도착 게이트: {effectiveArrGate}
+                            </span>
+                          )}
+                          {live?.baggageClaim && (
+                            <span className="text-[11px] font-semibold text-emerald-800">
+                              수하물 벨트: {live.baggageClaim}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
 
@@ -1457,34 +1576,56 @@ export const PreTripTab: React.FC<Props> = ({
                     {live && (
                       <div
                         className={`rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${
-                          live.status === 'delayed' || live.delayMinutes > 0
-                            ? 'bg-amber-50 border border-amber-200 text-amber-950'
-                            : live.status === 'cancelled'
-                              ? 'bg-rose-50 border border-rose-200 text-rose-950'
-                              : 'bg-indigo-50/60 border border-indigo-100 text-slate-800'
+                          live.gateChanged
+                            ? 'bg-rose-50 border border-rose-200 text-rose-950'
+                            : live.status === 'delayed' || live.delayMinutes > 0
+                              ? 'bg-amber-50 border border-amber-200 text-amber-950'
+                              : live.status === 'cancelled'
+                                ? 'bg-rose-50 border border-rose-200 text-rose-950'
+                                : 'bg-indigo-50/60 border border-indigo-100 text-slate-800'
                         }`}
                       >
                         <div className="space-y-0.5">
                           <div className="font-semibold">{live.summary}</div>
                           <div className="text-[10px] text-slate-500">
                             실시간 조회: {new Date(live.checkedAt).toLocaleString('ko-KR')}
+                            {effectiveAircraft ? ` · 기종: ${effectiveAircraft}` : ''}
                           </div>
                         </div>
-                        {hasActionableTimeChange && (
+                        {hasActionableChange && (
                           <button
                             type="button"
                             onClick={() => void handleApplyLiveFlightChanges(f, live)}
-                            className="px-3 py-1.5 rounded-lg bg-amber-700 text-white font-bold hover:bg-amber-800 whitespace-nowrap"
+                            className={`px-3 py-1.5 rounded-lg text-white font-bold whitespace-nowrap ${
+                              live.gateChanged
+                                ? 'bg-rose-700 hover:bg-rose-800'
+                                : 'bg-amber-700 hover:bg-amber-800'
+                            }`}
                           >
-                            변경 시각·터미널 일정 반영
+                            변경 시각·터미널·게이트 반영
                           </button>
                         )}
                       </div>
                     )}
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-slate-600">
-                      <div>
-                        좌석: <strong>{f.seatNo || '-'}</strong> · 수하물: {f.baggageInfo || '-'}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>
+                          좌석: <strong>{f.seatNo || '-'}</strong> · 수하물: {f.baggageInfo || '-'}
+                          {effectiveAircraft && (
+                            <span className="text-slate-500"> · {effectiveAircraft}</span>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenSeatMapIds((prev) => ({ ...prev, [f.id]: !isSeatMapOpen }))
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-indigo-50 hover:text-indigo-800 text-slate-700 font-semibold text-[11px] transition"
+                        >
+                          <Armchair className="w-3 h-3" />
+                          {isSeatMapOpen ? '좌석 배치도 접기' : '기내 좌석 위치 보기'}
+                        </button>
                       </div>
                       <div className="flex items-center gap-2 text-[11px]">
                         <a
@@ -1506,6 +1647,15 @@ export const PreTripTab: React.FC<Props> = ({
                         </a>
                       </div>
                     </div>
+
+                    {isSeatMapOpen && (
+                      <FlightSeatMap
+                        seatNo={f.seatNo}
+                        aircraftType={effectiveAircraft}
+                        seatLayout={effectiveLayout}
+                        companionSeats={companionSeats}
+                      />
+                    )}
                   </div>
                 );
               })}

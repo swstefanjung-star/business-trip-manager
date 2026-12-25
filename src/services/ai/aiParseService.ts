@@ -210,7 +210,10 @@ export async function checkFlightsLiveStatusWithAi(
       airline: f.airline,
       flightNo: f.flightNo,
       departureAirport: f.departureAirport,
+      departureTerminal: f.departureTerminal || '',
+      departureGate: f.departureGate || '',
       arrivalAirport: f.arrivalAirport,
+      arrivalTerminal: f.arrivalTerminal || '',
       departureTime: f.departureTime,
       arrivalTime: f.arrivalTime,
     })),
@@ -226,10 +229,19 @@ export async function checkFlightsLiveStatusWithAi(
       );
     const key = matched?.id || st.flightId;
     if (!key) continue;
+
+    const prevGate = (matched?.departureGate || st.previousDepartureGate || '').trim();
+    const newGate = (st.departureGate || '').trim();
+    const gateChanged = Boolean(
+      st.gateChanged || (prevGate && newGate && prevGate.toUpperCase() !== newGate.toUpperCase())
+    );
+
     map[key] = {
       ...st,
       flightId: key,
       delayMinutes: Number(st.delayMinutes) || 0,
+      previousDepartureGate: gateChanged ? prevGate || st.previousDepartureGate : st.previousDepartureGate,
+      gateChanged,
       checkedAt,
       citations: res.citations,
     };

@@ -173,8 +173,13 @@ export interface FlightLiveStatus {
   estimatedArrival?: string;
   departureTerminal?: string;
   departureGate?: string;
+  previousDepartureGate?: string;
+  gateChanged?: boolean;
   arrivalTerminal?: string;
+  arrivalGate?: string;
   baggageClaim?: string;
+  aircraftType?: string;
+  seatLayout?: string;
   summary: string;
   checkedAt: string;
   citations?: Array<{ title: string; url: string }>;
@@ -331,11 +336,15 @@ export interface FlightRecord {
   pnr: string;
   departureAirport: string;
   departureTerminal: string;
+  departureGate?: string;
   departureTime: string; // YYYY-MM-DDTHH:mm
   arrivalAirport: string;
   arrivalTerminal: string;
+  arrivalGate?: string;
   arrivalTime: string;
   seatNo: string;
+  aircraftType?: string;
+  seatLayout?: string;
   baggageInfo: string;
   fileId?: string;
   fileName?: string;
