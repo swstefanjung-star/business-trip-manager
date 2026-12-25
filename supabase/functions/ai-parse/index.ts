@@ -34,32 +34,103 @@ function extractInteractionText(data: Record<string, unknown>): string {
   return "";
 }
 
+function extractCitations(data: Record<string, unknown>): Array<{ title: string; url: string }> {
+  const citations: Array<{ title: string; url: string }> = [];
+  const seen = new Set<string>();
+  const steps = Array.isArray(data.steps) ? data.steps : [];
+  for (const step of steps) {
+    const st = step as {
+      type?: string;
+      content?: Array<{
+        type?: string;
+        annotations?: Array<{ type?: string; url?: string; title?: string }>;
+      }>;
+    };
+    if (st?.type !== "model_output" || !Array.isArray(st.content)) continue;
+    for (const cb of st.content) {
+      if (!Array.isArray(cb?.annotations)) continue;
+      for (const ann of cb.annotations) {
+        if (ann?.type === "url_citation" && ann.url && !seen.has(ann.url)) {
+          seen.add(ann.url);
+          citations.push({ title: ann.title || "출처", url: ann.url });
+        }
+      }
+    }
+  }
+  return citations.slice(0, 5);
+}
+
+function parseJsonLoose(rawText: string): Record<string, unknown> {
+  const cleaned = rawText
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const firstBrace = cleaned.indexOf("{");
+    const lastBrace = cleaned.lastIndexOf("}");
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    }
+    throw new Error("AI 응답에서 JSON을 파싱하지 못했습니다.");
+  }
+}
+
 async function callGeminiStructured(
   apiKey: string,
   systemInstruction: string,
   input: Array<Record<string, unknown>>,
-  schema: Record<string, unknown>
-) {
-  const res = await fetch("https://generativelanguage.googleapis.com/v1/interactions", {
+  schema: Record<string, unknown>,
+  useGoogleSearch = false
+): Promise<{ parsed: Record<string, unknown>; citations: Array<{ title: string; url: string }> }> {
+  const endpoint = useGoogleSearch
+    ? "https://generativelanguage.googleapis.com/v1beta/interactions"
+    : "https://generativelanguage.googleapis.com/v1/interactions";
+
+  const makeBody = (includeSchema: boolean, includeSearch: boolean) => {
+    const b: Record<string, unknown> = {
+      model: MODEL,
+      store: false,
+      system_instruction: systemInstruction,
+      input,
+    };
+    if (includeSearch) {
+      b.tools = [{ type: "google_search" }];
+    }
+    if (includeSchema) {
+      b.response_format = {
+        type: "text",
+        mime_type: "application/json",
+        schema,
+      };
+    }
+    return b;
+  };
+
+  let res = await fetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "x-goog-api-key": apiKey,
     },
-    body: JSON.stringify({
-      model: MODEL,
-      store: false,
-      system_instruction: systemInstruction,
-      input,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema,
-      },
-    }),
+    body: JSON.stringify(makeBody(true, useGoogleSearch)),
   });
 
-  const payload = await res.json().catch(() => ({}));
+  // Fallback: if combining google_search + response_format is rejected by an API revision, retry with google_search + JSON prompt
+  if (!res.ok && useGoogleSearch && res.status === 400) {
+    res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify(makeBody(false, true)),
+    });
+  }
+
+  const payload = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
     const errMsg =
       (payload as { error?: { message?: string } })?.error?.message ||
@@ -67,12 +138,14 @@ async function callGeminiStructured(
     throw new Error(errMsg);
   }
 
-  const rawText = extractInteractionText(payload as Record<string, unknown>);
+  const rawText = extractInteractionText(payload);
   if (!rawText) {
     throw new Error("AI 응답에서 JSON 텍스트를 추출하지 못했습니다.");
   }
-  const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-  return JSON.parse(cleaned);
+  return {
+    parsed: parseJsonLoose(rawText),
+    citations: extractCitations(payload),
+  };
 }
 
 Deno.serve(async (req: Request) => {
@@ -154,6 +227,204 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    // -------------------------------------------------------------------------
+    // 1) 실시간 항공기 운항·연착·터미널·게이트 조회 (Google Search 실시간 그라운딩)
+    // -------------------------------------------------------------------------
+    if (action === "check_flight_status") {
+      const flights = Array.isArray(body.flights) ? body.flights : [];
+      if (flights.length === 0) {
+        return jsonResp({ ok: false, error: "조회할 항공편이 없습니다." }, 400);
+      }
+      const nowIso = new Date().toISOString();
+      const todayYmd = nowIso.slice(0, 10);
+
+      const systemInstruction = `당신은 Google 실시간 검색을 활용해 항공편 실시간 운항·연착·게이트·터미널 정보를 조회하는 항공 운항 도우미입니다.
+현재 UTC 시각은 ${nowIso} (오늘 날짜: ${todayYmd}) 입니다.
+반드시 순수 JSON 객체만 출력하세요 (마크다운 코드블록 없이 JSON만 출력).
+조회 규칙:
+1. 각 항공편의 출발일(departureTime 앞 10자리)이 오늘 기준 ±2일 이내이면, Google 검색으로 해당 날짜+편명(예: "KE2071 flight status")의 실시간 운항 상태(정시/지연 시간/예상 출발·도착 시각/출발·도착 터미널/탑승 게이트/수하물 수취대)를 정확히 확인하세요.
+2. 출발일이 미래(오늘보다 3일 이상 뒤)여서 당일 실시간 배정이 아직 없는 경우:
+   - status는 "scheduled" 로 설정하세요.
+   - Google 검색으로 해당 편명의 공식 출도착 터미널(예: 인천 T2, 푸동 T1, 오슬로 등), 최근 운항 정시율/지연 경향을 확인해 departureTerminal, arrivalTerminal 및 summary에 유용하게 안내하세요 (예: "출발 예정 · 인천 T2 → 상하이 푸동 T1 운항 노선 (최근 운항 정상)").
+3. status 값은 반드시 다음 중 하나만 사용:
+   - "scheduled": 출발 전 운항 예정 (미래 날짜)
+   - "on_time": 당일/임박 정상(정시) 운항 예정
+   - "boarding": 탑승 중
+   - "in_air": 이륙 후 비행 중
+   - "delayed": 출발 또는 도착 지연(연착)
+   - "landed": 착륙/도착 완료
+   - "cancelled": 결항
+4. delayMinutes: 지연 분(정수, 정시면 0).
+5. estimatedDeparture, estimatedArrival: 변경/예상 시각이 확인되면 "YYYY-MM-DDTHH:MM" 또는 "HH:MM", 기존과 같거나 미정이면 빈 문자열 "".`;
+
+      const flightListText = flights
+        .map((f, idx) => {
+          const rec = f as Record<string, string>;
+          return `${idx + 1}. id="${rec.id || ""}" | 편명=${rec.flightNo || ""} (${rec.airline || ""}) | 구간=${rec.departureAirport || ""} -> ${rec.arrivalAirport || ""} | 예정출발=${rec.departureTime || ""} | 예정도착=${rec.arrivalTime || ""}`;
+        })
+        .join("\n");
+
+      const flightStatusSchema = {
+        type: "object",
+        properties: {
+          statuses: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                flightId: { type: "string" },
+                flightNo: { type: "string" },
+                status: {
+                  type: "string",
+                  enum: ["scheduled", "on_time", "boarding", "in_air", "delayed", "landed", "cancelled"],
+                },
+                statusLabel: { type: "string" },
+                delayMinutes: { type: "number" },
+                estimatedDeparture: { type: "string" },
+                estimatedArrival: { type: "string" },
+                departureTerminal: { type: "string" },
+                departureGate: { type: "string" },
+                arrivalTerminal: { type: "string" },
+                baggageClaim: { type: "string" },
+                summary: { type: "string" },
+              },
+              required: ["flightId", "flightNo", "status", "statusLabel", "delayMinutes", "summary"],
+            },
+          },
+        },
+        required: ["statuses"],
+      };
+
+      const { parsed, citations } = await callGeminiStructured(
+        apiKey,
+        systemInstruction,
+        [
+          {
+            type: "text",
+            text: `아래 항공편들의 실시간 운항·연착·터미널·게이트 상태를 Google 검색으로 확인하여 JSON 형식({ "statuses": [...] })으로 반환해 주세요:\n${flightListText}`,
+          },
+        ],
+        flightStatusSchema,
+        true
+      );
+
+      return jsonResp({
+        ok: true,
+        checkedAt: nowIso,
+        statuses: Array.isArray(parsed.statuses) ? parsed.statuses : [],
+        citations,
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // 2) 일정표 식사 공백 기반 위치 맞춤 식당 추천 (Google Search 실시간 그라운딩)
+    // -------------------------------------------------------------------------
+    if (action === "recommend_restaurants") {
+      const ctx = (body.tripContext || {}) as Record<string, string>;
+      const slots = Array.isArray(body.slots) ? body.slots : [];
+      const gps = body.gps as { lat?: number; lng?: number } | undefined;
+      const tagPreference = String(body.tagPreference || "all");
+
+      const systemInstruction = `당신은 해외출장자의 일정표에서 식사 일정이 비어 있는 시간대를 분석해, 해당 시간대의 방문지/미팅장소/호텔/현재위치 주변의 실제 영업 중인 검증된 식당을 Google 검색으로 찾아 추천하는 현지 맛집·비즈니스 다이닝 컨시어지입니다.
+반드시 순수 JSON 객체만 출력하세요 (마크다운 코드블록 없이 JSON만 출력).
+규칙:
+1. 반드시 Google 검색으로 실제로 존재하는 식당만 추천하세요 (가상의 식당 절대 금지).
+2. 각 비어 있는 식사 슬롯(slotKey)마다 위치(anchorLocation 또는 GPS 좌표)에서 도보 또는 택시 10~15분 이내에 이동 가능한 식당을 2곳씩 추천하세요 (슬롯이 4개 이상이면 슬롯당 1~2곳씩 총 6~8곳 이내).
+3. tag 값은 다음 중 하나:
+   - "business": 거래처 접대·조용한 비즈니스 미팅 식사
+   - "team": 출장팀 회식·동행자 식사
+   - "solo": 혼밥·빠른 식사
+   - "local": 현지 대표 맛집
+4. priceRange는 현지 통화 기준 1인 예상 금액(예: "CNY 120~200/인", "NOK 250~400/인").
+5. distanceNote에는 기준 위치로부터의 대략적 위치/거리(예: "푸동 미팅장소에서 차량 10분", "호텔 도보 5분")를 한국어로 적으세요.
+6. reason에는 왜 이 시간대 일정(중식/석식, 미팅 전후 등)에 적합한지 한국어 1줄로 명확히 적으세요.`;
+
+      const slotsDesc =
+        slots.length > 0
+          ? slots
+              .map((s, idx) => {
+                const r = s as Record<string, string>;
+                return `${idx + 1}. slotKey="${r.slotKey || ""}" | 날짜=${r.date || ""} | 구분=${r.mealLabel || ""} (${r.startTime || ""}~${r.endTime || ""}) | 기준위치=${r.anchorLocation || ""} | 전후일정=${r.contextNote || ""}`;
+              })
+              .join("\n")
+          : `일반 추천 요청 | 출장지=${ctx.country || ""} ${ctx.city || ""} | 기준위치=${ctx.anchorLocation || ctx.organization || ctx.city || ""}`;
+
+      const gpsDesc =
+        gps && typeof gps.lat === "number" && typeof gps.lng === "number"
+          ? `\n사용자 현재 실시간 GPS 좌표: 위도 ${gps.lat.toFixed(5)}, 경도 ${gps.lng.toFixed(5)} (이 좌표 인근 최우선 추천)`
+          : "";
+
+      const prefDesc =
+        tagPreference && tagPreference !== "all"
+          ? `\n선호 식사 유형 필터: ${tagPreference} 위주로 추천`
+          : "";
+
+      const restaurantSchema = {
+        type: "object",
+        properties: {
+          recommendations: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                slotKey: { type: "string" },
+                date: { type: "string" },
+                mealLabel: { type: "string" },
+                startTime: { type: "string" },
+                endTime: { type: "string" },
+                anchorLocation: { type: "string" },
+                name: { type: "string" },
+                cuisine: { type: "string" },
+                tag: { type: "string", enum: ["business", "team", "solo", "local"] },
+                address: { type: "string" },
+                distanceNote: { type: "string" },
+                priceRange: { type: "string" },
+                recommendedMenu: { type: "string" },
+                openingHours: { type: "string" },
+                rating: { type: "number" },
+                reason: { type: "string" },
+              },
+              required: [
+                "slotKey",
+                "name",
+                "cuisine",
+                "tag",
+                "address",
+                "distanceNote",
+                "priceRange",
+                "recommendedMenu",
+                "reason",
+              ],
+            },
+          },
+        },
+        required: ["recommendations"],
+      };
+
+      const { parsed, citations } = await callGeminiStructured(
+        apiKey,
+        systemInstruction,
+        [
+          {
+            type: "text",
+            text: `출장 국가/도시: ${ctx.country || ""} ${ctx.city || ""} / 방문기관: ${ctx.organization || ""} / 숙소: ${ctx.hotel || ""}${gpsDesc}${prefDesc}\n\n일정표 내 식당 미등록 시간대 목록:\n${slotsDesc}\n\n위 각 식사 공백 시간대의 기준 위치 주변 실제 추천 식당을 Google 검색으로 찾아 JSON 형식({ "recommendations": [...] })으로 반환해 주세요.`,
+          },
+        ],
+        restaurantSchema,
+        true
+      );
+
+      return jsonResp({
+        ok: true,
+        checkedAt: new Date().toISOString(),
+        recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [],
+        citations,
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // 3) 영수증 & 비정형 일정표 판독
+    // -------------------------------------------------------------------------
     const imageBase64 = typeof body.imageBase64 === "string" ? body.imageBase64.trim() : "";
     const mimeType = typeof body.mimeType === "string" ? body.mimeType.trim() : "image/jpeg";
     const text = typeof body.text === "string" ? body.text.trim() : "";
@@ -217,7 +488,7 @@ Deno.serve(async (req: Request) => {
         required: ["date", "merchant", "currency", "amountOriginal", "category", "settlementType", "purpose"],
       };
 
-      const result = await callGeminiStructured(apiKey, systemInstruction, inputParts, receiptSchema);
+      const { parsed: result } = await callGeminiStructured(apiKey, systemInstruction, inputParts, receiptSchema);
       return jsonResp({ ok: true, result });
     }
 
@@ -268,7 +539,7 @@ Deno.serve(async (req: Request) => {
         required: ["items"],
       };
 
-      const result = await callGeminiStructured(apiKey, systemInstruction, inputParts, scheduleSchema);
+      const { parsed: result } = await callGeminiStructured(apiKey, systemInstruction, inputParts, scheduleSchema);
       return jsonResp({ ok: true, items: Array.isArray(result?.items) ? result.items : [] });
     }
 

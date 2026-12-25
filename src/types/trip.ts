@@ -154,6 +154,52 @@ export interface TripChecklistMeta {
   customItems?: CustomChecklistItem[];
 }
 
+export type FlightLiveOperationalState =
+  | 'scheduled'
+  | 'on_time'
+  | 'boarding'
+  | 'in_air'
+  | 'delayed'
+  | 'landed'
+  | 'cancelled';
+
+export interface FlightLiveStatus {
+  flightId: string;
+  flightNo: string;
+  status: FlightLiveOperationalState;
+  statusLabel: string;
+  delayMinutes: number;
+  estimatedDeparture?: string;
+  estimatedArrival?: string;
+  departureTerminal?: string;
+  departureGate?: string;
+  arrivalTerminal?: string;
+  baggageClaim?: string;
+  summary: string;
+  checkedAt: string;
+  citations?: Array<{ title: string; url: string }>;
+}
+
+export interface MealSlotRecommendation {
+  id: string;
+  slotKey: string;
+  date: string;
+  mealLabel: string;
+  startTime: string;
+  endTime: string;
+  anchorLocation: string;
+  name: string;
+  cuisine: string;
+  tag: RestaurantTag;
+  address: string;
+  distanceNote: string;
+  priceRange: string;
+  recommendedMenu: string;
+  openingHours?: string;
+  rating?: number;
+  reason: string;
+}
+
 export interface TripSettlementMeta {
   payoutMode?: 'individual' | 'consolidated'; // 개별 지급 vs 대표자 일괄 정산·수령 후 배분
   representativeMemberId?: string; // 일괄 수령 대표자 ID
@@ -167,6 +213,9 @@ export interface TripSettlementMeta {
   corpCardPickedUpDate?: string; // 법인카드 수령일
   erp?: ErpSettlementMeta; // 회사 ERP(출장경비정산서_hiair) 연동 데이터
   checklist?: TripChecklistMeta; // 출장 전·후 체크리스트 상태
+  flightLiveStatuses?: Record<string, FlightLiveStatus>; // 항공편별 실시간 운항·연착 조회 스냅샷
+  mealRecommendations?: MealSlotRecommendation[]; // 일정표 식사 공백 위치기반 추천식당 캐시
+  mealRecommendationsUpdatedAt?: string; // 추천식당 마지막 조회 시각
 }
 
 export interface MemberDirectoryEntry {

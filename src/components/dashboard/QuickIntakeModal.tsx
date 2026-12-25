@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   ExternalLink,
   Mail,
-  Plane,
   Sparkles,
   Upload,
   X,
@@ -48,7 +47,7 @@ export const QuickIntakeModal: React.FC<Props> = ({
   onMergeIntoTrip,
 }) => {
   // Gmail 접수 임의생성을 기본 탭으로 노출
-  const [mode, setMode] = useState<'email' | 'flight' | 'hotel'>('email');
+  const [mode, setMode] = useState<'email' | 'hotel'>('email');
   const today = new Date().toISOString().slice(0, 10);
   const collectionEmail = getCollectionEmail();
 
@@ -75,20 +74,7 @@ export const QuickIntakeModal: React.FC<Props> = ({
     includePrimaryMember: true,
   });
 
-  // 2. 항공권 선등록 폼
-  const [flt, setFlt] = useState({
-    airline: '대한항공 (KE)',
-    flightNo: '',
-    pnr: '',
-    departureAirport: 'PUS',
-    arrivalAirport: 'PVG',
-    departureTime: `${today}T09:00`,
-    returnDate: today,
-    seatNo: '',
-    file: null as File | null,
-  });
-
-  // 3. 호텔 선등록 폼
+  // 2. 호텔 선등록 폼
   const [htl, setHtl] = useState({
     hotelName: '',
     country: '중국',
@@ -413,83 +399,6 @@ export const QuickIntakeModal: React.FC<Props> = ({
     onClose();
   };
 
-  const handleSubmitFlight = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const tripId = uid();
-    const inferred = inferDestinationFromAirport(flt.arrivalAirport) || {
-      country: '해외',
-      city: flt.arrivalAirport.toUpperCase(),
-      regionGrade: 'overseas_a' as RegionGrade,
-      currency: 'USD',
-      exchangeRate: 1400,
-    };
-    const startDate = flt.departureTime.slice(0, 10) || today;
-    const endDate = flt.returnDate >= startDate ? flt.returnDate : startDate;
-
-    let bundle = buildSkeleton({
-      id: tripId,
-      title: `${inferred.country} ${inferred.city} 출장 (${flt.flightNo || '항공권 접수'})`,
-      country: inferred.country,
-      city: inferred.city,
-      regionGrade: inferred.regionGrade,
-      startDate,
-      endDate,
-      currency: inferred.currency,
-      exchangeRate: inferred.exchangeRate,
-    });
-
-    let fileId: string | undefined;
-    let fileName: string | undefined;
-    if (flt.file) {
-      const processed = flt.file.type.startsWith('image/') ? await compressImageFile(flt.file) : { blob: flt.file };
-      const meta = await saveFileBlob(tripId, 'tickets', flt.file.name, processed.blob);
-      fileId = meta.id;
-      fileName = `${flt.file.name} (${formatBytes(meta.sizeBytes)})`;
-      bundle.files.push(meta);
-    }
-
-    const fltId = uid();
-    const schedId = uid();
-    bundle.flights.push({
-      id: fltId,
-      tripId,
-      segmentType: 'outbound',
-      airline: flt.airline,
-      flightNo: flt.flightNo || '편명미정',
-      pnr: flt.pnr,
-      departureAirport: flt.departureAirport.toUpperCase(),
-      departureTerminal: '',
-      departureTime: flt.departureTime,
-      arrivalAirport: flt.arrivalAirport.toUpperCase(),
-      arrivalTerminal: '',
-      arrivalTime: flt.departureTime,
-      seatNo: flt.seatNo,
-      baggageInfo: '',
-      fileId,
-      fileName,
-      syncedScheduleId: schedId,
-    });
-
-    bundle.schedules.push({
-      id: schedId,
-      tripId,
-      date: startDate,
-      startTime: flt.departureTime.slice(11, 16) || '09:00',
-      endTime: flt.departureTime.slice(11, 16) || '12:00',
-      type: 'transport',
-      title: `출국 항공 (${flt.flightNo || flt.airline} ${flt.departureAirport.toUpperCase()} → ${flt.arrivalAirport.toUpperCase()})`,
-      location: flt.arrivalAirport.toUpperCase(),
-      address: flt.arrivalAirport.toUpperCase(),
-      participantIds: [],
-      notes: flt.pnr ? `예약번호: ${flt.pnr}` : '',
-      linkedFlightId: fltId,
-    });
-
-    bundle = attachDefaultMemberAndAllowance(bundle);
-    await onCreateBundle(bundle);
-    onClose();
-  };
-
   const handleSubmitHotel = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!htl.hotelName.trim()) return;
@@ -567,10 +476,9 @@ export const QuickIntakeModal: React.FC<Props> = ({
 
         <div className="p-5 space-y-4 overflow-y-auto text-xs">
           {/* 선등록 유형 선택 */}
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {[
               { id: 'email', label: '✉ Gmail 접수로 임의생성', icon: Mail },
-              { id: 'flight', label: '✈ 항공권만 먼저', icon: Plane },
               { id: 'hotel', label: '🏨 호텔만 먼저', icon: Building2 },
             ].map((m) => (
               <button
@@ -809,102 +717,6 @@ export const QuickIntakeModal: React.FC<Props> = ({
                   className="px-4 py-2 rounded-lg bg-emerald-700 text-white font-bold hover:bg-emerald-800 disabled:opacity-40"
                 >
                   {targetTripId === '__new__' ? '출장 임의생성 후 바로 열기' : '선택한 기존 출장에 반영'}
-                </button>
-              </div>
-            </form>
-          )}
-
-          {mode === 'flight' && (
-            <form onSubmit={handleSubmitFlight} className="space-y-3">
-              <div className="bg-blue-50 border border-blue-200 rounded-lg p-2.5 text-blue-900">
-                도착 공항 코드(예: <strong>PVG, OSL, HND, JFK, FRA, SIN, PUS</strong>)만 입력하면 국가·도시·국기·통화·지역등급·본인 제수당이 자동 설정됩니다.
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">항공사</label>
-                  <input
-                    value={flt.airline}
-                    onChange={(e) => setFlt({ ...flt, airline: e.target.value })}
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">편명 *</label>
-                  <input
-                    required
-                    placeholder="예: KE2071"
-                    value={flt.flightNo}
-                    onChange={(e) => setFlt({ ...flt, flightNo: e.target.value })}
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">출발 공항 (IATA)</label>
-                  <input
-                    value={flt.departureAirport}
-                    onChange={(e) => setFlt({ ...flt, departureAirport: e.target.value })}
-                    placeholder="PUS / ICN"
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg uppercase"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">도착 공항 (IATA) *</label>
-                  <input
-                    required
-                    value={flt.arrivalAirport}
-                    onChange={(e) => setFlt({ ...flt, arrivalAirport: e.target.value })}
-                    placeholder="PVG / OSL / HND / FRA"
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg uppercase"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">출발 일시 *</label>
-                  <input
-                    type="datetime-local"
-                    required
-                    value={flt.departureTime}
-                    onChange={(e) => setFlt({ ...flt, departureTime: e.target.value })}
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">귀국 예정일</label>
-                  <input
-                    type="date"
-                    value={flt.returnDate}
-                    onChange={(e) => setFlt({ ...flt, returnDate: e.target.value })}
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">예약번호 (PNR)</label>
-                  <input
-                    placeholder="예: ABC123"
-                    value={flt.pnr}
-                    onChange={(e) => setFlt({ ...flt, pnr: e.target.value })}
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">e-티켓 첨부 (선택)</label>
-                  <label className="w-full inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 cursor-pointer hover:bg-slate-100">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span className="truncate">{flt.file ? flt.file.name : 'PDF/이미지'}</span>
-                    <input
-                      type="file"
-                      accept="image/*,application/pdf"
-                      className="hidden"
-                      onChange={(e) => setFlt({ ...flt, file: e.target.files?.[0] || null })}
-                    />
-                  </label>
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-300">
-                  취소
-                </button>
-                <button type="submit" className="px-4 py-2 rounded-lg bg-blue-700 text-white font-bold hover:bg-blue-800">
-                  항공권으로 출장 바로 생성
                 </button>
               </div>
             </form>

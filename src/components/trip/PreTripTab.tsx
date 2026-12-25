@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookUser,
   CalendarPlus,
   CheckCircle2,
   Copy,
+  ExternalLink,
   Eye,
   EyeOff,
   FileText,
@@ -15,6 +16,8 @@ import {
   Pin,
   Plane,
   Plus,
+  Radio,
+  RefreshCw,
   Save,
   Settings2,
   ShieldAlert,
@@ -29,6 +32,7 @@ import {
   ENTRY_CATEGORY_LABELS,
   EntryNoteCategory,
   EntryNoteItem,
+  FlightLiveStatus,
   FlightRecord,
   FlightSegmentType,
   MemberDirectoryEntry,
@@ -39,6 +43,7 @@ import {
   TripBundle,
   TripMember,
 } from '../../types/trip';
+import { checkFlightsLiveStatusWithAi } from '../../services/ai/aiParseService';
 import { saveFileBlob } from '../../services/storage/localDb';
 import { buildAutoAllowanceForMember } from '../../utils/allowanceCalc';
 import {
@@ -165,7 +170,7 @@ export const PreTripTab: React.FC<Props> = ({
     notes: '',
   });
 
-  // 항공권 폼 (추가/수정 겸용)
+  // 항공권 실시간 운항·연착 조회 상태 & 기존 항공권 부가정보(좌석·수하물) 편집
   const [editingFlightId, setEditingFlightId] = useState<string | null>(null);
   const [fForm, setFForm] = useState({
     tripMemberId: bundle.members[0]?.id || '',
@@ -182,6 +187,10 @@ export const PreTripTab: React.FC<Props> = ({
     seatNo: '',
     baggageInfo: '위탁 23kg / 기내 10kg',
   });
+  const [flightStatusLoading, setFlightStatusLoading] = useState(false);
+  const [flightStatusMsg, setFlightStatusMsg] = useState('');
+  const [flightStatusErr, setFlightStatusErr] = useState('');
+  const autoCheckedFlightTripRef = useRef<string>('');
 
   // 입출국 유의사항 폼 (추가/수정 겸용)
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
@@ -394,22 +403,14 @@ export const PreTripTab: React.FC<Props> = ({
     });
   };
 
-  const handleSubmitFlight = async (e: React.FormEvent) => {
+  const handleSubmitFlightEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fForm.flightNo.trim()) return;
-    if (editingFlightId) {
-      await onChangeBundle({
-        ...bundle,
-        flights: bundle.flights.map((f) => (f.id === editingFlightId ? { ...f, ...fForm } : f)),
-      });
-    } else {
-      await onChangeBundle({
-        ...bundle,
-        flights: [...bundle.flights, { id: uid(), tripId: bundle.trip.id, ...fForm }],
-      });
-    }
+    if (!editingFlightId || !fForm.flightNo.trim()) return;
+    await onChangeBundle({
+      ...bundle,
+      flights: bundle.flights.map((f) => (f.id === editingFlightId ? { ...f, ...fForm } : f)),
+    });
     setEditingFlightId(null);
-    setFForm({ ...fForm, flightNo: '', seatNo: '' });
   };
 
   const startEditFlight = (f: FlightRecord) => {
@@ -429,6 +430,123 @@ export const PreTripTab: React.FC<Props> = ({
       seatNo: f.seatNo,
       baggageInfo: f.baggageInfo,
     });
+  };
+
+  const liveStatusesMap: Record<string, FlightLiveStatus> = bundle.trip.settlementMeta?.flightLiveStatuses || {};
+
+  const handleRefreshFlightLiveStatus = async (targetFlights?: FlightRecord[]) => {
+    const list = targetFlights && targetFlights.length > 0 ? targetFlights : bundle.flights;
+    if (list.length === 0 || flightStatusLoading) return;
+    setFlightStatusLoading(true);
+    setFlightStatusErr('');
+    setFlightStatusMsg('실시간 항공 운항·연착·터미널·게이트 정보를 조회하는 중...');
+    try {
+      const updates = await checkFlightsLiveStatusWithAi(list);
+      const merged: Record<string, FlightLiveStatus> = {
+        ...liveStatusesMap,
+        ...updates,
+      };
+      // 터미널 정보가 비어있던 항공권은 조회된 터미널 정보를 자동 보강
+      const nextFlights = bundle.flights.map((f) => {
+        const st = merged[f.id];
+        if (!st) return f;
+        return {
+          ...f,
+          departureTerminal: f.departureTerminal || st.departureTerminal || '',
+          arrivalTerminal: f.arrivalTerminal || st.arrivalTerminal || '',
+        };
+      });
+      await onChangeBundle({
+        ...bundle,
+        trip: {
+          ...bundle.trip,
+          settlementMeta: {
+            ...(bundle.trip.settlementMeta || {}),
+            flightLiveStatuses: merged,
+          },
+        },
+        flights: nextFlights,
+      });
+      const delayedCnt = Object.values(updates).filter((u) => u.status === 'delayed' || u.delayMinutes > 0).length;
+      setFlightStatusMsg(
+        delayedCnt > 0
+          ? `⚠️ 지연(연착) 항공편 ${delayedCnt}건이 감지되었습니다! 변경 시각을 확인하세요.`
+          : `✅ 항공편 ${Object.keys(updates).length}건 실시간 운항·터미널 정보 업데이트 완료`
+      );
+      setTimeout(() => setFlightStatusMsg(''), 6000);
+    } catch (err) {
+      setFlightStatusMsg('');
+      setFlightStatusErr(err instanceof Error ? err.message : String(err));
+    } finally {
+      setFlightStatusLoading(false);
+    }
+  };
+
+  // 출발일이 임박(전후 3일 이내)한 항공편이 있고 최근 15분 내 조회 이력이 없으면 탭 진입 시 자동 업데이트
+  useEffect(() => {
+    if (sub !== 'flights' || bundle.flights.length === 0) return;
+    if (autoCheckedFlightTripRef.current === bundle.trip.id) return;
+    const nowMs = Date.now();
+    const hasImminentFlight = bundle.flights.some((f) => {
+      const depMs = new Date(`${f.departureTime.slice(0, 10)}T00:00:00`).getTime();
+      if (Number.isNaN(depMs)) return false;
+      const diffDays = (depMs - nowMs) / (1000 * 60 * 60 * 24);
+      if (diffDays < -1.5 || diffDays > 3) return false;
+      const prev = liveStatusesMap[f.id];
+      if (!prev?.checkedAt) return true;
+      return nowMs - new Date(prev.checkedAt).getTime() > 15 * 60 * 1000;
+    });
+    autoCheckedFlightTripRef.current = bundle.trip.id;
+    if (hasImminentFlight) {
+      void handleRefreshFlightLiveStatus();
+    }
+  }, [sub, bundle.trip.id, bundle.flights.length]);
+
+  const normalizeEstimatedDateTime = (baseDateTime: string, estimated?: string): string => {
+    if (!estimated || !estimated.trim()) return baseDateTime;
+    const trimmed = estimated.trim();
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed)) return trimmed.slice(0, 16);
+    const hm = trimmed.match(/(\d{2}:\d{2})/);
+    if (hm) return `${baseDateTime.slice(0, 10)}T${hm[1]}`;
+    return baseDateTime;
+  };
+
+  const handleApplyLiveFlightChanges = async (flt: FlightRecord, live: FlightLiveStatus) => {
+    const nextDep = normalizeEstimatedDateTime(flt.departureTime, live.estimatedDeparture);
+    const nextArr = normalizeEstimatedDateTime(flt.arrivalTime, live.estimatedArrival);
+    const nextDepTerm = live.departureTerminal || flt.departureTerminal;
+    const nextArrTerm = live.arrivalTerminal || flt.arrivalTerminal;
+
+    const updatedFlight: FlightRecord = {
+      ...flt,
+      departureTime: nextDep,
+      arrivalTime: nextArr,
+      departureTerminal: nextDepTerm,
+      arrivalTerminal: nextArrTerm,
+    };
+
+    const nextSchedules = flt.syncedScheduleId
+      ? bundle.schedules.map((s) =>
+          s.id === flt.syncedScheduleId
+            ? {
+                ...s,
+                date: nextDep.slice(0, 10) || s.date,
+                startTime: nextDep.slice(11, 16) || s.startTime,
+                endTime: nextArr.slice(11, 16) || s.endTime,
+                location: `${updatedFlight.departureAirport} ${nextDepTerm} → ${updatedFlight.arrivalAirport} ${nextArrTerm}`.trim(),
+                notes: `${s.notes ? `${s.notes} · ` : ''}[실시간반영] ${live.statusLabel}${live.departureGate ? ` / Gate ${live.departureGate}` : ''}`,
+              }
+            : s
+        )
+      : bundle.schedules;
+
+    await onChangeBundle({
+      ...bundle,
+      flights: bundle.flights.map((f) => (f.id === flt.id ? updatedFlight : f)),
+      schedules: nextSchedules,
+    });
+    setFlightStatusMsg(`${flt.flightNo} 변경 시각·터미널이 항공권과 일정표에 반영되었습니다.`);
+    setTimeout(() => setFlightStatusMsg(''), 4000);
   };
 
   const handleUploadFlightFile = async (flightId: string, file: File) => {
@@ -1052,223 +1170,347 @@ export const PreTripTab: React.FC<Props> = ({
         </div>
       )}
 
-      {/* 4. 항공권 관리 */}
+      {/* 4. 항공권 관리 (수동 등록칸 제거 · Gmail 자동 수집 + 실시간 운항/연착 조회) */}
       {sub === 'flights' && (
         <div className="space-y-4">
-          <form onSubmit={handleSubmitFlight} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 text-xs">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-800">
-                {editingFlightId ? '항공권 수정 중' : '항공권 등록'}
-              </h3>
-              {editingFlightId && (
+          {/* 상단 실시간 운항·연착 업데이트 헤더 */}
+          <div className="bg-white rounded-xl border border-indigo-200 p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
+                <Radio className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="font-bold text-slate-900 text-sm">
+                  항공기 실시간 운항 · 연착 · 게이트 현황
+                </div>
+                <p className="text-slate-500 mt-0.5">
+                  항공권은 Gmail e-티켓에서 자동 등록되며, 출발 임박·당일 연착 여부와 터미널·탑승구를 실시간 조회합니다.
+                </p>
+              </div>
+            </div>
+            {bundle.flights.length > 0 && (
+              <button
+                type="button"
+                disabled={flightStatusLoading}
+                onClick={() => void handleRefreshFlightLiveStatus()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-700 text-white font-bold hover:bg-indigo-800 disabled:opacity-50 shadow-xs whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${flightStatusLoading ? 'animate-spin' : ''}`} />
+                {flightStatusLoading ? '실시간 운항 조회 중...' : '실시간 운항·연착 업데이트'}
+              </button>
+            )}
+          </div>
+
+          {flightStatusMsg && (
+            <div className="text-xs font-semibold text-indigo-950 bg-indigo-50 border border-indigo-200 rounded-xl px-3.5 py-2.5">
+              {flightStatusMsg}
+            </div>
+          )}
+          {flightStatusErr && (
+            <div className="text-xs font-semibold text-rose-900 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5">
+              실시간 운항 조회 실패: {flightStatusErr}
+            </div>
+          )}
+
+          {/* 기존 등록된 항공권의 좌석·수하물 수정 시에만 열리는 인라인 수정창 */}
+          {editingFlightId && (
+            <form onSubmit={handleSubmitFlightEdit} className="bg-blue-50/60 rounded-xl border border-blue-300 p-4 space-y-3 text-xs">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-blue-950">
+                  선택한 항공권 세부정보 수정 ({fForm.airline} {fForm.flightNo})
+                </h3>
                 <button
                   type="button"
                   onClick={() => setEditingFlightId(null)}
-                  className="text-xs text-slate-500 hover:text-slate-800"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900"
                 >
-                  수정 취소
+                  <X className="w-3.5 h-3.5" /> 닫기
                 </button>
-              )}
-            </div>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-              <select
-                value={fForm.segmentType}
-                onChange={(e) => setFForm({ ...fForm, segmentType: e.target.value as FlightSegmentType })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="outbound">출국</option>
-                <option value="transit">경유</option>
-                <option value="inbound">귀국</option>
-              </select>
-              <select
-                value={fForm.tripMemberId}
-                onChange={(e) => setFForm({ ...fForm, tripMemberId: e.target.value })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="">전체 / 공통</option>
-                {bundle.members.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.nameKr}
-                  </option>
-                ))}
-              </select>
-              <input
-                placeholder="항공사 (예: 대한항공)"
-                value={fForm.airline}
-                onChange={(e) => setFForm({ ...fForm, airline: e.target.value })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
-              />
-              <input
-                required
-                placeholder="편명 * (예: KE707)"
-                value={fForm.flightNo}
-                onChange={(e) => setFForm({ ...fForm, flightNo: e.target.value })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
-              />
-              <input
-                placeholder="예약번호 (PNR)"
-                value={fForm.pnr}
-                onChange={(e) => setFForm({ ...fForm, pnr: e.target.value })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
-              />
-              <input
-                placeholder="출발 공항 (예: ICN)"
-                value={fForm.departureAirport}
-                onChange={(e) => setFForm({ ...fForm, departureAirport: e.target.value })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
-              />
-              <input
-                placeholder="출발 터미널 (예: T2)"
-                value={fForm.departureTerminal}
-                onChange={(e) => setFForm({ ...fForm, departureTerminal: e.target.value })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
-              />
-              <input
-                type="datetime-local"
-                value={fForm.departureTime}
-                onChange={(e) => setFForm({ ...fForm, departureTime: e.target.value })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
-              />
-              <input
-                placeholder="도착 공항 (예: HND)"
-                value={fForm.arrivalAirport}
-                onChange={(e) => setFForm({ ...fForm, arrivalAirport: e.target.value })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
-              />
-              <input
-                placeholder="도착 터미널 (예: T3)"
-                value={fForm.arrivalTerminal}
-                onChange={(e) => setFForm({ ...fForm, arrivalTerminal: e.target.value })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
-              />
-              <input
-                type="datetime-local"
-                value={fForm.arrivalTime}
-                onChange={(e) => setFForm({ ...fForm, arrivalTime: e.target.value })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
-              />
-              <input
-                placeholder="좌석 (예: 32C)"
-                value={fForm.seatNo}
-                onChange={(e) => setFForm({ ...fForm, seatNo: e.target.value })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
-              />
-              <input
-                placeholder="수하물 규정"
-                value={fForm.baggageInfo}
-                onChange={(e) => setFForm({ ...fForm, baggageInfo: e.target.value })}
-                className="col-span-2 md:col-span-3 px-2.5 py-1.5 border border-slate-300 rounded-lg"
-              />
-              <button
-                type="submit"
-                className="py-1.5 font-semibold rounded-lg bg-blue-700 text-white hover:bg-blue-800"
-              >
-                {editingFlightId ? '항공권 수정 저장' : '항공권 추가'}
-              </button>
-            </div>
-          </form>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                <input
+                  placeholder="출발 터미널 (예: T2)"
+                  value={fForm.departureTerminal}
+                  onChange={(e) => setFForm({ ...fForm, departureTerminal: e.target.value })}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+                <input
+                  type="datetime-local"
+                  value={fForm.departureTime}
+                  onChange={(e) => setFForm({ ...fForm, departureTime: e.target.value })}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+                <input
+                  placeholder="도착 터미널 (예: T1)"
+                  value={fForm.arrivalTerminal}
+                  onChange={(e) => setFForm({ ...fForm, arrivalTerminal: e.target.value })}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+                <input
+                  type="datetime-local"
+                  value={fForm.arrivalTime}
+                  onChange={(e) => setFForm({ ...fForm, arrivalTime: e.target.value })}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+                <input
+                  placeholder="좌석 (예: 32C)"
+                  value={fForm.seatNo}
+                  onChange={(e) => setFForm({ ...fForm, seatNo: e.target.value })}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+                <input
+                  placeholder="수하물 규정"
+                  value={fForm.baggageInfo}
+                  onChange={(e) => setFForm({ ...fForm, baggageInfo: e.target.value })}
+                  className="col-span-2 px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                />
+                <button
+                  type="submit"
+                  className="py-1.5 font-bold rounded-lg bg-blue-700 text-white hover:bg-blue-800"
+                >
+                  수정 저장
+                </button>
+              </div>
+            </form>
+          )}
 
-          <div className="space-y-3">
-            {bundle.flights.map((f) => {
-              const member = bundle.members.find((m) => m.id === f.tripMemberId);
-              return (
-                <div key={f.id} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold">
-                        {SEGMENT_LABELS[f.segmentType]}
-                      </span>
-                      <span className="text-sm font-bold text-slate-900">
-                        {f.airline} {f.flightNo}
-                      </span>
-                      {f.pnr && (
+          {bundle.flights.length === 0 ? (
+            <div className="bg-white rounded-xl border border-dashed border-slate-300 p-8 text-center space-y-1.5 text-xs text-slate-500">
+              <Plane className="w-6 h-6 text-slate-400 mx-auto" />
+              <div className="font-bold text-slate-700 text-sm">자동 등록된 항공권이 아직 없습니다</div>
+              <p>수집용 Gmail로 전자항공권(e-Ticket)이나 항공 예약 메일이 수신되면 자동으로 여기에 등록됩니다.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {bundle.flights.map((f) => {
+                const member = bundle.members.find((m) => m.id === f.tripMemberId);
+                const live = liveStatusesMap[f.id];
+                const cleanFlightCode = f.flightNo.replace(/\s+/g, '').toUpperCase();
+                const googleStatusUrl = `https://www.google.com/search?q=${encodeURIComponent(`${cleanFlightCode} flight status`)}`;
+                const fr24Url = `https://www.flightradar24.com/data/flights/${encodeURIComponent(cleanFlightCode.toLowerCase())}`;
+
+                const badgeClass = !live
+                  ? 'bg-slate-100 text-slate-600'
+                  : live.status === 'delayed' || live.delayMinutes > 0
+                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                    : live.status === 'cancelled'
+                      ? 'bg-rose-100 text-rose-900 border border-rose-300'
+                      : live.status === 'on_time' || live.status === 'landed'
+                        ? 'bg-emerald-100 text-emerald-900 border border-emerald-200'
+                        : live.status === 'boarding' || live.status === 'in_air'
+                          ? 'bg-sky-100 text-sky-900 border border-sky-200'
+                          : 'bg-indigo-50 text-indigo-800 border border-indigo-200';
+
+                const hasActionableTimeChange = Boolean(
+                  live &&
+                    ((live.estimatedDeparture &&
+                      normalizeEstimatedDateTime(f.departureTime, live.estimatedDeparture) !== f.departureTime) ||
+                      (live.estimatedArrival &&
+                        normalizeEstimatedDateTime(f.arrivalTime, live.estimatedArrival) !== f.arrivalTime))
+                );
+
+                return (
+                  <div
+                    key={f.id}
+                    className={`bg-white rounded-xl border p-4 space-y-2.5 text-xs ${
+                      live && (live.status === 'delayed' || live.delayMinutes > 0)
+                        ? 'border-amber-300 ring-1 ring-amber-100'
+                        : live?.status === 'cancelled'
+                          ? 'border-rose-300 ring-1 ring-rose-100'
+                          : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold">
+                          {SEGMENT_LABELS[f.segmentType]}
+                        </span>
+                        <span className="text-sm font-bold text-slate-900">
+                          {f.airline} {f.flightNo}
+                        </span>
+                        {live && (
+                          <span className={`px-2.5 py-0.5 rounded-full font-extrabold ${badgeClass}`}>
+                            {live.status === 'delayed' || live.delayMinutes > 0
+                              ? `⚠️ ${live.statusLabel || '지연'}${live.delayMinutes > 0 ? ` (+${live.delayMinutes}분)` : ''}`
+                              : live.statusLabel}
+                          </span>
+                        )}
+                        {f.pnr && (
+                          <button
+                            onClick={() => {
+                              void navigator.clipboard.writeText(f.pnr);
+                              setCopiedPnr(f.id);
+                              setTimeout(() => setCopiedPnr(''), 1500);
+                            }}
+                            className="inline-flex items-center gap-1 font-mono bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded"
+                            title="예약번호 복사"
+                          >
+                            PNR: {f.pnr} <Copy className="w-3 h-3 text-slate-500" />
+                            {copiedPnr === f.id && <span className="text-emerald-700 font-sans">복사됨</span>}
+                          </button>
+                        )}
+                        {member && <span className="text-slate-500">({member.nameKr})</span>}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
-                          onClick={() => {
-                            void navigator.clipboard.writeText(f.pnr);
-                            setCopiedPnr(f.id);
-                            setTimeout(() => setCopiedPnr(''), 1500);
-                          }}
-                          className="inline-flex items-center gap-1 font-mono bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded"
-                          title="예약번호 복사"
+                          type="button"
+                          disabled={flightStatusLoading}
+                          onClick={() => void handleRefreshFlightLiveStatus([f])}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-800 font-semibold hover:bg-indigo-100 disabled:opacity-50"
+                          title="이 항공편 실시간 운항·연착 확인"
                         >
-                          PNR: {f.pnr} <Copy className="w-3 h-3 text-slate-500" />
-                          {copiedPnr === f.id && <span className="text-emerald-700 font-sans">복사됨</span>}
+                          <RefreshCw className={`w-3 h-3 ${flightStatusLoading ? 'animate-spin' : ''}`} />
+                          운항조회
                         </button>
-                      )}
-                      {member && <span className="text-slate-500">({member.nameKr})</span>}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        onClick={() => startEditFlight(f)}
-                        className="p-1 text-slate-400 hover:text-blue-700"
-                        title="항공권 수정"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => void handleSyncFlightToSchedule(f.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-semibold hover:bg-emerald-100"
-                      >
-                        <CalendarPlus className="w-3.5 h-3.5" />
-                        {f.syncedScheduleId ? '일정 업데이트' : '일정에 반영'}
-                      </button>
-                      <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 hover:bg-slate-50 cursor-pointer">
-                        <Upload className="w-3.5 h-3.5" />
-                        e-티켓
-                        <input
-                          type="file"
-                          accept="image/*,application/pdf"
-                          className="hidden"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) void handleUploadFlightFile(f.id, file);
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
-                      {f.fileId && (
                         <button
-                          onClick={() => onPreviewFile(f.fileId!)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-semibold"
+                          onClick={() => void handleSyncFlightToSchedule(f.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-semibold hover:bg-emerald-100"
                         >
-                          <Paperclip className="w-3.5 h-3.5" />
-                          보기
+                          <CalendarPlus className="w-3.5 h-3.5" />
+                          {f.syncedScheduleId ? '일정 업데이트' : '일정에 반영'}
                         </button>
-                      )}
-                      <button
-                        onClick={() =>
-                          void onChangeBundle({
-                            ...bundle,
-                            flights: bundle.flights.filter((x) => x.id !== f.id),
-                          })
-                        }
-                        className="p-1 text-slate-400 hover:text-red-600"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-slate-50 rounded-lg p-2.5">
-                    <div>
-                      <div className="text-slate-400 text-[11px]">출발</div>
-                      <div className="font-bold text-slate-900">
-                        {f.departureAirport} {f.departureTerminal} · {f.departureTime.replace('T', ' ')}
+                        {f.fileId ? (
+                          <button
+                            onClick={() => onPreviewFile(f.fileId!)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-semibold"
+                          >
+                            <Paperclip className="w-3.5 h-3.5" />
+                            e-티켓 보기
+                          </button>
+                        ) : (
+                          <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 hover:bg-slate-50 cursor-pointer">
+                            <Upload className="w-3.5 h-3.5" />
+                            e-티켓 첨부
+                            <input
+                              type="file"
+                              accept="image/*,application/pdf"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) void handleUploadFlightFile(f.id, file);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                        )}
+                        <button
+                          onClick={() => startEditFlight(f)}
+                          className="p-1 text-slate-400 hover:text-blue-700"
+                          title="좌석·터미널 수정"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() =>
+                            void onChangeBundle({
+                              ...bundle,
+                              flights: bundle.flights.filter((x) => x.id !== f.id),
+                            })
+                          }
+                          className="p-1 text-slate-400 hover:text-red-600"
+                          title="항공권 삭제"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
-                    <div>
-                      <div className="text-slate-400 text-[11px]">도착</div>
-                      <div className="font-bold text-slate-900">
-                        {f.arrivalAirport} {f.arrivalTerminal} · {f.arrivalTime.replace('T', ' ')}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-slate-50 rounded-lg p-2.5">
+                      <div>
+                        <div className="text-slate-400 text-[11px]">출발</div>
+                        <div className="font-bold text-slate-900">
+                          {f.departureAirport} {f.departureTerminal || live?.departureTerminal || ''} ·{' '}
+                          {f.departureTime.replace('T', ' ')}
+                        </div>
+                        {live?.estimatedDeparture && (
+                          <div className="text-[11px] font-bold text-amber-800 mt-0.5">
+                            예상/변경 출발: {live.estimatedDeparture.replace('T', ' ')}
+                          </div>
+                        )}
+                        {live?.departureGate && (
+                          <div className="text-[11px] font-semibold text-indigo-800 mt-0.5">
+                            탑승구(Gate): {live.departureGate}
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-slate-400 text-[11px]">도착</div>
+                        <div className="font-bold text-slate-900">
+                          {f.arrivalAirport} {f.arrivalTerminal || live?.arrivalTerminal || ''} ·{' '}
+                          {f.arrivalTime.replace('T', ' ')}
+                        </div>
+                        {live?.estimatedArrival && (
+                          <div className="text-[11px] font-bold text-amber-800 mt-0.5">
+                            예상/변경 도착: {live.estimatedArrival.replace('T', ' ')}
+                          </div>
+                        )}
+                        {live?.baggageClaim && (
+                          <div className="text-[11px] font-semibold text-emerald-800 mt-0.5">
+                            수하물 벨트: {live.baggageClaim}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 실시간 운항 상세 요약 박스 */}
+                    {live && (
+                      <div
+                        className={`rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${
+                          live.status === 'delayed' || live.delayMinutes > 0
+                            ? 'bg-amber-50 border border-amber-200 text-amber-950'
+                            : live.status === 'cancelled'
+                              ? 'bg-rose-50 border border-rose-200 text-rose-950'
+                              : 'bg-indigo-50/60 border border-indigo-100 text-slate-800'
+                        }`}
+                      >
+                        <div className="space-y-0.5">
+                          <div className="font-semibold">{live.summary}</div>
+                          <div className="text-[10px] text-slate-500">
+                            실시간 조회: {new Date(live.checkedAt).toLocaleString('ko-KR')}
+                          </div>
+                        </div>
+                        {hasActionableTimeChange && (
+                          <button
+                            type="button"
+                            onClick={() => void handleApplyLiveFlightChanges(f, live)}
+                            className="px-3 py-1.5 rounded-lg bg-amber-700 text-white font-bold hover:bg-amber-800 whitespace-nowrap"
+                          >
+                            변경 시각·터미널 일정 반영
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-slate-600">
+                      <div>
+                        좌석: <strong>{f.seatNo || '-'}</strong> · 수하물: {f.baggageInfo || '-'}
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <a
+                          href={googleStatusUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-blue-700 font-semibold hover:underline inline-flex items-center gap-0.5"
+                        >
+                          Google 실시간 운항 <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <span className="text-slate-300">|</span>
+                        <a
+                          href={fr24Url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-slate-600 font-semibold hover:underline inline-flex items-center gap-0.5"
+                        >
+                          Flightradar24 <ExternalLink className="w-3 h-3" />
+                        </a>
                       </div>
                     </div>
                   </div>
-                  <div className="text-slate-600">
-                    좌석: <strong>{f.seatNo || '-'}</strong> · 수하물: {f.baggageInfo || '-'}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

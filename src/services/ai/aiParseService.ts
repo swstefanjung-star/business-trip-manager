@@ -1,6 +1,16 @@
-import { ExpenseCategory, ScheduleType, SettlementType, Trip } from '../../types/trip';
+import {
+  ExpenseCategory,
+  FlightLiveStatus,
+  FlightRecord,
+  MealSlotRecommendation,
+  RestaurantTag,
+  ScheduleType,
+  SettlementType,
+  Trip,
+} from '../../types/trip';
 import { getSupabaseClient } from '../storage/supabaseClient';
 import { compressImageFile } from '../../utils/imageCompress';
+import { uid } from '../../utils/format';
 
 export interface AiKeyStatus {
   configured: boolean;
@@ -30,6 +40,16 @@ export interface ParsedScheduleItem {
   location: string;
   address?: string;
   notes?: string;
+}
+
+export interface EmptyMealSlotInput {
+  slotKey: string;
+  date: string;
+  mealLabel: string;
+  startTime: string;
+  endTime: string;
+  anchorLocation: string;
+  contextNote: string;
 }
 
 async function fileToBase64(file: File): Promise<{ base64: string; mimeType: string }> {
@@ -65,11 +85,11 @@ async function invokeAiParse<T>(body: Record<string, unknown>): Promise<T> {
   });
 
   if (error) {
-    throw new Error(error.message || 'AI 판독 서버 호출에 실패했습니다.');
+    throw new Error(error.message || 'AI 서버 호출에 실패했습니다.');
   }
   const payload = data as { ok?: boolean; error?: string } & T;
   if (!payload?.ok) {
-    throw new Error(payload?.error || 'AI 판독 처리에 실패했습니다.');
+    throw new Error(payload?.error || 'AI 요청 처리에 실패했습니다.');
   }
   return payload;
 }
@@ -170,4 +190,105 @@ export async function parseScheduleWithAi(opts: {
     },
   });
   return res.items || [];
+}
+
+/**
+ * Google Search 실시간 그라운딩으로 항공기 실시간 운항·연착·터미널·게이트 조회
+ */
+export async function checkFlightsLiveStatusWithAi(
+  flights: FlightRecord[]
+): Promise<Record<string, FlightLiveStatus>> {
+  if (flights.length === 0) return {};
+  const res = await invokeAiParse<{
+    checkedAt: string;
+    statuses: Array<Omit<FlightLiveStatus, 'checkedAt' | 'citations'>>;
+    citations?: Array<{ title: string; url: string }>;
+  }>({
+    action: 'check_flight_status',
+    flights: flights.map((f) => ({
+      id: f.id,
+      airline: f.airline,
+      flightNo: f.flightNo,
+      departureAirport: f.departureAirport,
+      arrivalAirport: f.arrivalAirport,
+      departureTime: f.departureTime,
+      arrivalTime: f.arrivalTime,
+    })),
+  });
+
+  const checkedAt = res.checkedAt || new Date().toISOString();
+  const map: Record<string, FlightLiveStatus> = {};
+  for (const st of res.statuses || []) {
+    const matched =
+      flights.find((f) => f.id === st.flightId) ||
+      flights.find(
+        (f) => f.flightNo.replace(/\s+/g, '').toUpperCase() === (st.flightNo || '').replace(/\s+/g, '').toUpperCase()
+      );
+    const key = matched?.id || st.flightId;
+    if (!key) continue;
+    map[key] = {
+      ...st,
+      flightId: key,
+      delayMinutes: Number(st.delayMinutes) || 0,
+      checkedAt,
+      citations: res.citations,
+    };
+  }
+  return map;
+}
+
+/**
+ * 일정표에 식사 일정이 없는 시간대(중식/석식)를 기준으로 방문지·미팅장소·호텔·GPS 위치 주변 실제 식당 추천
+ */
+export async function recommendRestaurantsForEmptyMealsWithAi(opts: {
+  trip: Trip;
+  hotelText?: string;
+  slots: EmptyMealSlotInput[];
+  gps?: { lat: number; lng: number } | null;
+  tagPreference?: 'all' | RestaurantTag;
+}): Promise<{ checkedAt: string; items: MealSlotRecommendation[] }> {
+  const res = await invokeAiParse<{
+    checkedAt: string;
+    recommendations: Array<Omit<MealSlotRecommendation, 'id'>>;
+  }>({
+    action: 'recommend_restaurants',
+    tripContext: {
+      country: opts.trip.destinationCountry,
+      city: opts.trip.destinationCity,
+      organization: opts.trip.organization,
+      hotel: opts.hotelText || '',
+    },
+    slots: opts.slots,
+    gps: opts.gps || undefined,
+    tagPreference: opts.tagPreference || 'all',
+  });
+
+  const slotMap = new Map(opts.slots.map((s) => [s.slotKey, s]));
+  const items: MealSlotRecommendation[] = (res.recommendations || []).map((rec) => {
+    const fallbackSlot = slotMap.get(rec.slotKey) || opts.slots[0];
+    return {
+      id: uid(),
+      slotKey: rec.slotKey || fallbackSlot?.slotKey || 'general',
+      date: rec.date || fallbackSlot?.date || opts.trip.startDate,
+      mealLabel: rec.mealLabel || fallbackSlot?.mealLabel || '식사',
+      startTime: rec.startTime || fallbackSlot?.startTime || '18:30',
+      endTime: rec.endTime || fallbackSlot?.endTime || '20:00',
+      anchorLocation: rec.anchorLocation || fallbackSlot?.anchorLocation || opts.trip.destinationCity,
+      name: rec.name,
+      cuisine: rec.cuisine || '현지식',
+      tag: (['business', 'team', 'solo', 'local'].includes(rec.tag) ? rec.tag : 'local') as RestaurantTag,
+      address: rec.address || '',
+      distanceNote: rec.distanceNote || '',
+      priceRange: rec.priceRange || '',
+      recommendedMenu: rec.recommendedMenu || '',
+      openingHours: rec.openingHours || '',
+      rating: typeof rec.rating === 'number' && rec.rating > 0 ? Math.min(5, Math.max(1, Math.round(rec.rating))) : 4,
+      reason: rec.reason || '',
+    };
+  });
+
+  return {
+    checkedAt: res.checkedAt || new Date().toISOString(),
+    items,
+  };
 }

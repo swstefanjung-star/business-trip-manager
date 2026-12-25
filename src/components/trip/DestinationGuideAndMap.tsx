@@ -175,8 +175,12 @@ export const DestinationGuideAndMap: React.FC<Props> = ({ bundle }) => {
         }
       }
 
-      // 4. 추천 식당 위치 지오코딩 (최대 4곳)
-      for (const r of bundle.restaurants.slice(0, 4)) {
+      // 4. 위치 기반 추천 식당 위치 지오코딩 (최대 4곳)
+      const mapRests = [
+        ...bundle.restaurants,
+        ...(bundle.trip.settlementMeta?.mealRecommendations || []),
+      ].slice(0, 4);
+      for (const r of mapRests) {
         const q = (r.address || r.name).trim();
         if (!q) continue;
         const coords = await geocodePlaceFree(q, bundle.trip.destinationCity, bundle.trip.destinationCountry);
