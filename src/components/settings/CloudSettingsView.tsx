@@ -696,24 +696,32 @@ export const CloudSettingsView: React.FC<Props> = ({ onSynced }) => {
                 <div className="font-bold text-slate-900">
                   무료 Gmail 실시간 연결 (Google Apps Script · 최초 1회 / 만료 없음)
                 </div>
+                <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-[11px] text-amber-950 leading-relaxed">
+                  💡 <strong>&ldquo;현재 파일을 열 수 없습니다&rdquo;</strong> 화면이 뜨면 브라우저에 구글 계정이 2개 이상 동시에 로그인된 상태입니다.{' '}
+                  <strong>시크릿 창(Ctrl+Shift+N)</strong>을 열어 수집용 Gmail 계정 <strong>1개만 로그인</strong>한 뒤 아래 주소를 열면 바로 해결됩니다.
+                </div>
+
                 <ol className="list-decimal list-inside space-y-1.5 text-slate-700 leading-relaxed">
                   <li>
-                    수집용 Gmail 계정으로{' '}
+                    수집용 Gmail 계정 1개만 로그인된 창(시크릿 창 권장)에서{' '}
                     <a
-                      href="https://script.google.com/home/start"
+                      href="https://script.google.com/home"
                       target="_blank"
                       rel="noreferrer"
                       className="text-blue-700 font-bold underline inline-flex items-center gap-0.5"
                     >
                       Google Apps Script 열기 <ExternalLink className="w-3 h-3" />
                     </a>{' '}
-                    → <strong>[새 프로젝트]</strong> 클릭
+                    → 좌측 상단 <strong>[+ 새 프로젝트]</strong> 클릭
                   </li>
                   <li>
-                    기본 코드를 지우고 아래 <strong>[스크립트 코드 복사]</strong> 내용을 붙여넣기 → 저장(Ctrl+S)
+                    기본 코드를 모두 지우고 아래 <strong>[Apps Script 코드 복사]</strong> 내용을 붙여넣기 → 저장(Ctrl+S)
                   </li>
                   <li>
-                    우측 상단 <strong>[배포] → [새 배포] → 유형: 웹 앱 → 액세스 권한: 모든 사용자</strong> → <strong>[배포]</strong> (권한 허용 1회)
+                    우측 상단 <strong>[배포] → [새 배포] → 유형 선택(⚙️): 웹 앱 → 액세스 권한: 모든 사용자</strong> → <strong>[배포]</strong>
+                    <div className="pl-4 text-[11px] text-slate-500">
+                      (권한 승인 창이 뜨면: 계정 선택 → <strong>고급</strong> → <strong>프로젝트(안전하지 않음)로 이동</strong> → <strong>허용</strong>)
+                    </div>
                   </li>
                   <li>
                     생성된 <strong>웹 앱 URL</strong>(<code className="text-[10px]">https://script.google.com/macros/s/.../exec</code>)을 아래 칸에 붙여넣고 <strong>[연결 테스트 &amp; 저장]</strong> 클릭

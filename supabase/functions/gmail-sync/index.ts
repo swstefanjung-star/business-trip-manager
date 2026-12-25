@@ -560,18 +560,33 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "save_bridge") {
-      const bridgeUrl = String(body.bridgeUrl || "").trim();
+      const rawUrl = String(body.bridgeUrl || "").trim();
       const bridgeSecret = String(body.bridgeSecret || "").trim();
 
-      if (!bridgeUrl.startsWith("https://script.google.com/macros/s/")) {
+      if (/\/dev(?:\?|$)/i.test(rawUrl)) {
         return jsonResp(
           {
             ok: false,
-            error: "올바른 Google Apps Script 웹 앱 URL(https://script.google.com/macros/s/...)을 입력해 주세요.",
+            error: "테스트용(/dev) 주소입니다. [배포] → [새 배포] 후 생성되는 '/exec'로 끝나는 웹 앱 URL을 복사해 주세요.",
           },
           400
         );
       }
+
+      const idMatch = rawUrl.match(
+        /^https:\/\/script\.google\.com\/(?:a\/[^/]+\/)?macros\/(?:u\/\d+\/)?s\/([A-Za-z0-9_-]+)\/exec/
+      );
+      if (!idMatch) {
+        return jsonResp(
+          {
+            ok: false,
+            error: "올바른 Google Apps Script 웹 앱 URL(https://script.google.com/macros/s/.../exec)을 입력해 주세요.",
+          },
+          400
+        );
+      }
+      const bridgeUrl = `https://script.google.com/macros/s/${idMatch[1]}/exec`;
+
       if (bridgeSecret.length < 10) {
         return jsonResp({ ok: false, error: "보안 토큰이 너무 짧습니다(10자 이상)." }, 400);
       }
