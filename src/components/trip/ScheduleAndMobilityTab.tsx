@@ -920,33 +920,33 @@ export const ScheduleAndMobilityTab: React.FC<Props> = ({
                 </button>
               )}
             </div>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
               <input
                 type="date"
                 required
                 value={sForm.date}
                 onChange={(e) => setSForm({ ...sForm, date: e.target.value })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
+                className="w-full min-w-0 px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
               />
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 min-w-0">
                 <input
                   type="time"
                   value={sForm.startTime}
                   onChange={(e) => setSForm({ ...sForm, startTime: e.target.value })}
-                  className="w-full px-2 py-1.5 border border-slate-300 rounded-lg"
+                  className="w-full min-w-0 px-2 py-1.5 border border-slate-300 rounded-lg bg-white"
                 />
-                <span>~</span>
+                <span className="shrink-0">~</span>
                 <input
                   type="time"
                   value={sForm.endTime}
                   onChange={(e) => setSForm({ ...sForm, endTime: e.target.value })}
-                  className="w-full px-2 py-1.5 border border-slate-300 rounded-lg"
+                  className="w-full min-w-0 px-2 py-1.5 border border-slate-300 rounded-lg bg-white"
                 />
               </div>
               <select
                 value={sForm.type}
                 onChange={(e) => setSForm({ ...sForm, type: e.target.value as ScheduleType })}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                className="w-full min-w-0 px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
               >
                 {(Object.keys(SCHEDULE_TYPE_LABELS) as ScheduleType[]).map((k) => (
                   <option key={k} value={k}>

@@ -1269,36 +1269,36 @@ export const PreTripTab: React.FC<Props> = ({
                   <X className="w-3.5 h-3.5" /> 닫기
                 </button>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
                 <input
                   placeholder="출발 터미널 (예: T2)"
                   value={fForm.departureTerminal}
                   onChange={(e) => setFForm({ ...fForm, departureTerminal: e.target.value })}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  className="w-full min-w-0 px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
                 />
                 <input
                   placeholder="출발 탑승구(Gate, 예: 248)"
                   value={fForm.departureGate}
                   onChange={(e) => setFForm({ ...fForm, departureGate: e.target.value })}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  className="w-full min-w-0 px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
                 />
                 <input
                   type="datetime-local"
                   value={fForm.departureTime}
                   onChange={(e) => setFForm({ ...fForm, departureTime: e.target.value })}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  className="w-full min-w-0 px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
                 />
                 <input
                   placeholder="도착 터미널 (예: T1)"
                   value={fForm.arrivalTerminal}
                   onChange={(e) => setFForm({ ...fForm, arrivalTerminal: e.target.value })}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  className="w-full min-w-0 px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
                 />
                 <input
                   type="datetime-local"
                   value={fForm.arrivalTime}
                   onChange={(e) => setFForm({ ...fForm, arrivalTime: e.target.value })}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  className="w-full min-w-0 px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
                 />
                 <input
                   placeholder="좌석 (예: 32C)"
