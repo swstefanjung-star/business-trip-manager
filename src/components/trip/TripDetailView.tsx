@@ -16,6 +16,7 @@ import {
   FolderOpen,
   Globe,
   Mail,
+  Pin,
   Plane,
   Receipt,
 } from 'lucide-react';
@@ -90,7 +91,21 @@ export const TripDetailView: React.FC<Props> = ({
   const [syncMsg, setSyncMsg] = useState('');
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [showMobileMissing, setShowMobileMissing] = useState(false);
+  const [showPinGuide, setShowPinGuide] = useState(false);
+  const [pinCopied, setPinCopied] = useState(false);
   const [headerWeather, setHeaderWeather] = useState<DestinationWeather | null>(null);
+
+  const handlePinTripShortcut = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('trip', bundle.trip.id);
+    window.history.replaceState({}, '', url.toString());
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(url.toString()).catch(() => undefined);
+      setPinCopied(true);
+      setTimeout(() => setPinCopied(false), 3000);
+    }
+    setShowPinGuide((v) => !v);
+  };
 
   const guide = resolveCountryGuide(bundle.trip.destinationCountry, bundle.trip.destinationCity);
   const completeness = evaluateTripCompleteness(bundle);
@@ -217,6 +232,13 @@ export const TripDetailView: React.FC<Props> = ({
             >
               <Mail className="w-3 h-3" /> Gmail
             </button>
+            <button
+              type="button"
+              onClick={handlePinTripShortcut}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 whitespace-nowrap shrink-0"
+            >
+              <Pin className="w-3 h-3" /> 바로가기
+            </button>
             {isSupabaseConfigured() && (
               <button
                 type="button"
@@ -242,6 +264,28 @@ export const TripDetailView: React.FC<Props> = ({
               </span>
             )}
           </div>
+
+          {showPinGuide && (
+            <div className="rounded-lg px-2.5 py-2 bg-indigo-50 border border-indigo-200 text-[11px] text-indigo-950 space-y-1">
+              <div className="flex items-center justify-between gap-2 font-bold">
+                <span className="inline-flex items-center gap-1">
+                  <Pin className="w-3 h-3 text-indigo-700" />
+                  이 출장 전용 바로가기 준비됨 {pinCopied && <span className="text-emerald-700">(복사됨)</span>}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowPinGuide(false)}
+                  className="text-indigo-700 hover:underline"
+                >
+                  닫기
+                </button>
+              </div>
+              <div className="text-indigo-900 leading-relaxed">
+                <strong>Android</strong>: ⋮ → 홈 화면에 추가 · <strong>iOS</strong>: 공유 → 홈 화면에 추가<br />
+                아이콘을 누르면 목록 없이 <strong>이 출장으로 바로 열립니다.</strong>
+              </div>
+            </div>
+          )}
 
           {showMobileMissing && completeness.missing.length > 0 && (
             <div className="rounded-lg px-2.5 py-2 bg-amber-50/80 border border-amber-200 flex flex-wrap gap-1.5 text-[11px]">
@@ -327,6 +371,15 @@ export const TripDetailView: React.FC<Props> = ({
                 <Mail className="w-3.5 h-3.5" />
                 Gmail 수집함
               </button>
+              <button
+                type="button"
+                onClick={handlePinTripShortcut}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100"
+                title="이 출장만 바로 열리는 홈 화면 바로가기 주소 설정"
+              >
+                <Pin className="w-3.5 h-3.5" />
+                홈 화면 바로가기
+              </button>
               {isSupabaseConfigured() && (
                 <button
                   onClick={() => void handleCloudSync()}
@@ -354,6 +407,30 @@ export const TripDetailView: React.FC<Props> = ({
               </select>
             </div>
           </div>
+
+          {showPinGuide && (
+            <div className="rounded-lg px-3 py-2.5 bg-indigo-50 border border-indigo-200 text-xs text-indigo-950 flex flex-wrap items-start justify-between gap-2">
+              <div className="space-y-1">
+                <div className="font-bold flex items-center gap-1.5">
+                  <Pin className="w-3.5 h-3.5 text-indigo-700" />
+                  이 출장({bundle.trip.title}) 전용 홈 화면 바로가기 준비됨
+                  {pinCopied && <span className="text-emerald-700 font-semibold">(주소 복사됨)</span>}
+                </div>
+                <div className="text-[11px] text-indigo-900 leading-relaxed">
+                  • <strong>Android (Chrome)</strong>: 우측 상단 <strong>⋮</strong> → <strong>홈 화면에 추가</strong><br />
+                  • <strong>iPhone (Safari)</strong>: 하단 <strong>공유</strong> → <strong>홈 화면에 추가</strong><br />
+                  추가된 새 TripFlow 아이콘을 누르면 목록을 거치지 않고 <strong>이 출장으로 바로 열립니다.</strong>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPinGuide(false)}
+                className="text-[11px] font-bold text-indigo-700 hover:underline"
+              >
+                닫기
+              </button>
+            </div>
+          )}
 
           {/* 부족한 등록정보 자동 안내 & 원클릭 채우기 바 */}
           <div

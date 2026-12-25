@@ -168,6 +168,11 @@ export function App() {
     setArchives(existingArchives);
     setUsage(stats);
     setSelectedTripId((prev) => {
+      const urlTripId = new URLSearchParams(window.location.search).get('trip');
+      if (urlTripId && finalTrips.some((b) => b.trip.id === urlTripId)) {
+        setMobileShowDetail(true);
+        return urlTripId;
+      }
       if (prev && finalTrips.some((b) => b.trip.id === prev)) return prev;
       return finalTrips[0]?.trip.id || null;
     });

@@ -3,8 +3,30 @@
   "short_name": "TripFlow",
   "description": "출장 전·중·후 업무 절차별 문서·일정·회의록·경비정산·PC 아카이브 관리",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#f8fafc",
-  "theme_color": "#1e3a8a",
-  "lang": "ko"
+  "orientation": "portrait-primary",
+  "background_color": "#0F2557",
+  "theme_color": "#0F2557",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
 }
