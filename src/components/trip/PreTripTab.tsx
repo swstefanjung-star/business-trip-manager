@@ -1650,10 +1650,13 @@ export const PreTripTab: React.FC<Props> = ({
 
                     {isSeatMapOpen && (
                       <FlightSeatMap
+                        flightNo={f.flightNo}
                         seatNo={f.seatNo}
                         aircraftType={effectiveAircraft}
                         seatLayout={effectiveLayout}
                         companionSeats={companionSeats}
+                        checkingAircraft={flightStatusLoading}
+                        onCheckAircraft={() => void handleRefreshFlightLiveStatus([f])}
                       />
                     )}
                   </div>

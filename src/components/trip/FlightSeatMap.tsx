@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Info } from 'lucide-react';
+import { AlertCircle, Info, RefreshCw } from 'lucide-react';
 
 export interface CompanionSeatPin {
   seatNo: string;
@@ -7,10 +7,13 @@ export interface CompanionSeatPin {
 }
 
 interface Props {
+  flightNo?: string;
   seatNo: string;
   aircraftType?: string;
   seatLayout?: string;
   companionSeats?: CompanionSeatPin[];
+  checkingAircraft?: boolean;
+  onCheckAircraft?: () => void;
 }
 
 interface ParsedSeat {
@@ -68,10 +71,14 @@ function inferCabinSpec(
   aircraftType?: string,
   seatLayout?: string,
   parsedSeats: ParsedSeat[] = []
-): CabinSpec {
-  const ac = (aircraftType || '').toUpperCase();
+): CabinSpec | null {
+  const ac = (aircraftType || '').trim().toUpperCase();
   const explicitLayout = (seatLayout || '').trim();
-  const maxLetter = parsedSeats.reduce((acc, s) => (s.letter > acc ? s.letter : acc), 'F');
+  const hasVerifiedInfo = Boolean(ac || (explicitLayout && buildGroupsFromLayout(explicitLayout)));
+
+  // 기종과 좌석배열이 모두 비어 있으면 행 번호 등으로 섣불리 추정하지 않고 null 반환
+  if (!hasVerifiedInfo) return null;
+
   const maxRow = parsedSeats.reduce((acc, s) => Math.max(acc, s.row), 0);
 
   let layoutKey = '';
@@ -107,10 +114,10 @@ function inferCabinSpec(
   } else if (ac.includes('737') || ac.includes('320') || ac.includes('321') || ac.includes('220')) {
     layoutKey = ac.includes('220') ? '2-3' : '3-3';
     label = label || '협동체 (B737/A321)';
-    wingStart = 11;
-    wingEnd = 20;
-    totalRowsEst = 32;
-  } else if (ac.includes('ATR') || ac.includes('CRJ') || ac.includes('E190') || ac.includes('ERJ')) {
+    wingStart = maxRow >= 40 ? 32 : 11;
+    wingEnd = maxRow >= 40 ? 44 : 20;
+    totalRowsEst = maxRow >= 40 ? Math.max(50, maxRow + 3) : 32;
+  } else if (ac.includes('ATR') || ac.includes('CRJ') || ac.includes('E190') || ac.includes('E175') || ac.includes('ERJ')) {
     layoutKey = '2-2';
     label = label || '소형 기종';
     wingStart = 6;
@@ -122,27 +129,8 @@ function inferCabinSpec(
     layoutKey = explicitLayout;
   }
 
-  // 좌석 번호가 명시적으로 광동체 문자(G/H/J/K)를 포함하면 광동체 배열로 보정
   if (!layoutKey) {
-    if (maxLetter >= 'K' || maxRow > 42) {
-      layoutKey = '3-4-3';
-      wingStart = 20;
-      wingEnd = 36;
-      totalRowsEst = 52;
-      label = label || '광동체 추정 (3-4-3)';
-    } else if (maxLetter >= 'G' || maxRow > 34) {
-      layoutKey = '3-3-3';
-      wingStart = 18;
-      wingEnd = 32;
-      totalRowsEst = 46;
-      label = label || '광동체 추정 (3-3-3)';
-    } else {
-      layoutKey = '3-3';
-      wingStart = 11;
-      wingEnd = 20;
-      totalRowsEst = 32;
-      label = label || '표준 협동체 추정 (3-3)';
-    }
+    layoutKey = '3-3';
   }
 
   const baseGroups = buildGroupsFromLayout(layoutKey) || [
@@ -159,11 +147,23 @@ function inferCabinSpec(
       ['D', 'E', 'G'],
       ['H', 'J', 'K'],
     ];
-  } else if (layoutKey === '2-4-2' && parsedSeats.some((s) => (s.letter === 'B' || s.letter === 'J') && !flatLetters.includes(s.letter))) {
+  } else if (
+    layoutKey === '2-4-2' &&
+    parsedSeats.some((s) => (s.letter === 'B' || s.letter === 'J') && !flatLetters.includes(s.letter))
+  ) {
     groups = [
       ['A', 'B'],
       ['D', 'E', 'F', 'G'],
       ['H', 'J'],
+    ];
+  } else if (
+    layoutKey === '3-4-3' &&
+    parsedSeats.some((s) => s.letter === 'G' || s.letter === 'H')
+  ) {
+    groups = [
+      ['A', 'B', 'C'],
+      ['D', 'E', 'F', 'G'],
+      ['H', 'J', 'K'],
     ];
   }
 
@@ -202,10 +202,13 @@ function getCabinZoneLabel(row: number, spec: CabinSpec): string {
 }
 
 export const FlightSeatMap: React.FC<Props> = ({
+  flightNo,
   seatNo,
   aircraftType,
   seatLayout,
   companionSeats = [],
+  checkingAircraft = false,
+  onCheckAircraft,
 }) => {
   const [expandedRows, setExpandedRows] = useState(false);
 
@@ -237,7 +240,37 @@ export const FlightSeatMap: React.FC<Props> = ({
     return m;
   }, [parsedCompanions]);
 
-  const rows = useMemo(() => {
+  // 기종 및 좌석 배열이 확인되지 않은 경우: 엉뚱한 배치도를 그리지 않고 먼저 기종 확인을 유도
+  if (!spec) {
+    return (
+      <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 text-[11px] flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-start gap-2 min-w-0">
+          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <div className="font-bold text-amber-950">
+              기종 미확인 {flightNo ? `(${flightNo})` : ''} — 잘못된 좌석 배치도 방지를 위해 대기 중
+            </div>
+            <p className="text-amber-900/90 leading-relaxed">
+              좌석 번호(<strong>{primarySeat?.raw || seatNo || '미입력'}</strong>)만으로는 정확한 기종 배열(예: 3-3 vs 3-3-3 / 2-4-2)을 알 수 없습니다. 버튼을 눌러 편명의 실제 기종과 좌석 배열을 먼저 확인하세요.
+            </p>
+          </div>
+        </div>
+        {onCheckAircraft && (
+          <button
+            type="button"
+            disabled={checkingAircraft}
+            onClick={onCheckAircraft}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 text-white font-bold hover:bg-amber-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${checkingAircraft ? 'animate-spin' : ''}`} />
+            {checkingAircraft ? '기종 확인 중...' : '기종·좌석배열 확인'}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const rows = (() => {
     const radius = expandedRows ? 5 : 2;
     const center = primarySeat?.row || Math.min(Math.max(10, spec.wingStart), spec.totalRowsEst);
     const start = Math.max(1, center - radius);
@@ -245,7 +278,7 @@ export const FlightSeatMap: React.FC<Props> = ({
     const list: number[] = [];
     for (let r = start; r <= end; r++) list.push(r);
     return list;
-  }, [primarySeat, spec, expandedRows]);
+  })();
 
   const posLabel = primarySeat ? getSeatPositionLabel(primarySeat.letter, spec.groups) : null;
   const zoneLabel = primarySeat ? getCabinZoneLabel(primarySeat.row, spec) : null;
@@ -281,13 +314,25 @@ export const FlightSeatMap: React.FC<Props> = ({
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => setExpandedRows((v) => !v)}
-          className="text-[10px] font-semibold text-indigo-700 hover:underline whitespace-nowrap"
-        >
-          {expandedRows ? '주변 ±2열만 보기' : '앞뒤 ±5열 넓게 보기'}
-        </button>
+        <div className="flex items-center gap-2">
+          {onCheckAircraft && (
+            <button
+              type="button"
+              disabled={checkingAircraft}
+              onClick={onCheckAircraft}
+              className="text-[10px] font-semibold text-slate-600 hover:text-indigo-700 hover:underline whitespace-nowrap"
+            >
+              기종 다시확인
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setExpandedRows((v) => !v)}
+            className="text-[10px] font-semibold text-indigo-700 hover:underline whitespace-nowrap"
+          >
+            {expandedRows ? '주변 ±2열만 보기' : '앞뒤 ±5열 넓게 보기'}
+          </button>
+        </div>
       </div>
 
       {!primarySeat && (
@@ -339,7 +384,7 @@ export const FlightSeatMap: React.FC<Props> = ({
                     isPrimaryRow ? 'bg-indigo-50/70' : ''
                   }`}
                 >
-                  {/* 좌측 날개 표시 */}
+                  {/* 행 번호 */}
                   <div
                     className={`w-5 shrink-0 text-[9px] text-center font-mono ${
                       isWingRow ? 'text-sky-600 font-bold' : 'text-slate-400'
